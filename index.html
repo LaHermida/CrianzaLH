@@ -609,7 +609,21 @@
           <button class="btn btn-secondary" onclick="downloadTemplateSalidas()">📄 Template Salidas</button>
           <button class="btn btn-secondary" onclick="document.getElementById('importSalidasFile').click()">📥 Importar Salidas</button>
           <input type="file" id="importSalidasFile" accept=".xlsx,.xls,.csv" class="hidden" onchange="importSalidas(event)"/>
+          <button class="btn btn-secondary" onclick="toggleEngorda()">🐂 Hembras a engorda</button>
         </div>
+      </div>
+
+      <!-- Hembras mandadas a engorda: fuera del inventario (ni activas ni salidas) -->
+      <div id="engorda-panel" class="hidden" style="border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;margin-bottom:1rem;max-width:700px">
+        <div style="font-weight:600;margin-bottom:.3rem">🐂 Hembras que se fueron a engorda</div>
+        <div style="font-size:.8rem;color:var(--text-muted);margin-bottom:.6rem">Salen del inventario por completo: no cuentan como nacidas, ni activas, ni salidas, ni en la supervivencia.</div>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin-bottom:.6rem">
+          <input type="text" id="eng-aretes" placeholder="Hembra:macho, ej. 5468:20020, 5523:20023" style="padding:.35rem .6rem;border-radius:6px;border:1px solid var(--border);min-width:280px"/>
+          <input type="date" id="eng-fecha" style="padding:.35rem .6rem;border-radius:6px;border:1px solid var(--border)"/>
+          <button class="btn btn-primary btn-sm" onclick="guardarEngorda()">💾 Guardar</button>
+          <span id="eng-info" style="font-size:.82rem;color:var(--text-muted)"></span>
+        </div>
+        <div id="eng-lista" style="font-size:.85rem"></div>
       </div>
 
       <!-- KPIs generales -->
@@ -3247,12 +3261,15 @@ async function loadInventario(){
     sbFetchAll('salidas_crianza?order=fecha_salida.asc,hembra.asc'),
     cargarParidas()
   ]);
+  // Hembras que se fueron a engorda: fuera del inventario por completo
+  const engSet=new Set((todasSalidas||[]).filter(esEngorda).map(s=>String(s.hembra)));
+  const partosInv=(partos||[]).filter(p=>!engSet.has(String(p.hembra)));
   // Filter salidas to only hembras born in the date range
-  const hembraSet=new Set((partos||[]).map(p=>p.hembra).filter(Boolean));
-  const salidas=(todasSalidas||[]).filter(s=>hembraSet.has(s.hembra));
+  const hembraSet=new Set(partosInv.map(p=>p.hembra).filter(Boolean));
+  const salidas=(todasSalidas||[]).filter(s=>hembraSet.has(s.hembra)&&!esEngorda(s));
   window._partos = partos||[];
-  window._salidas = salidas;
-  renderInventario(partos||[], salidas);
+  window._salidas = (todasSalidas||[]).filter(s=>hembraSet.has(s.hembra)||esEngorda(s));
+  renderInventario(partosInv, salidas);
 }
 
 function setInvQuick(periodo){
@@ -3405,6 +3422,57 @@ function renderInventario(partos, salidas){
       <td class="mono" style="text-align:center">${activas<=0?`<span class="${pctClass}" style="font-weight:700">✅ ${pct}%</span>`:`<small style="color:var(--text-muted)">abierto · ${activas} activas</small>`}</td>
     </tr>`;
   }).join('');
+}
+
+// ==================== HEMBRAS A ENGORDA ====================
+// Se guardan en salidas_crianza con motivo 'Engorda'. Quedan fuera del inventario (ni nacidas, ni activas, ni salidas).
+const MOTIVO_ENGORDA='Engorda';
+function esEngorda(s){return s&&s.motivo===MOTIVO_ENGORDA;}
+function toggleEngorda(){
+  const el=document.getElementById('engorda-panel'); el.classList.toggle('hidden');
+  const f=document.getElementById('eng-fecha'); if(!f.value) f.value=new Date().toISOString().slice(0,10);
+  if(!el.classList.contains('hidden')) renderEngordaLista();
+}
+async function renderEngordaLista(){
+  const rows=await sbFetchAll(`salidas_crianza?motivo=eq.${MOTIVO_ENGORDA}&order=hembra.asc`);
+  const l=(rows||[]).sort((a,b)=>parseInt(a.hembra)-parseInt(b.hembra));
+  document.getElementById('eng-lista').innerHTML=l.length?l.map(r=>`<span style="display:inline-flex;align-items:center;gap:.3rem;border:1px solid var(--border);border-radius:6px;padding:.15rem .5rem;margin:.15rem">
+    <b class="mono">${r.hembra}</b>${(r.razon_original||'').match(/Macho:\s*(\d+)/)?` → <b class="mono">${(r.razon_original||'').match(/Macho:\s*(\d+)/)[1]}</b>`:''} <small style="color:var(--text-muted)">${fmtFecha(r.fecha_salida)}</small>
+    <button class="btn btn-secondary btn-sm" style="padding:0 .3rem" title="Quitar" onclick="quitarEngorda('${r.hembra}')">✕</button></span>`).join('')
+    :'<span style="color:var(--text-muted)">Ninguna registrada.</span>';
+}
+async function guardarEngorda(){
+  const info=document.getElementById('eng-info');
+  // Acepta "5468:20020" (hembra:arete de macho) o solo "5468"
+  const macho={};
+  const aretes=[...new Set(document.getElementById('eng-aretes').value.split(/[\s,;]+/).map(x=>{
+    const m=x.trim().match(/^(\d+)(?:[:=\-→>]+(\d+))?$/); if(!m) return null; if(m[2]) macho[m[1]]=m[2]; return m[1];}).filter(Boolean))];
+  const fecha=document.getElementById('eng-fecha').value;
+  if(!aretes.length||!fecha){info.textContent='⚠️ Pon aretes y fecha.';return;}
+  if(!await checkPass()){alert('Contraseña incorrecta');return;}
+  const [partos,sal]=await Promise.all([
+    sbFetchAll(`partos_crianza?hembra=in.(${aretes.join(',')})&select=hembra,fecha_parto`),
+    sbFetchAll(`salidas_crianza?hembra=in.(${aretes.join(',')})&select=hembra,motivo`)
+  ]);
+  const nac={}; (partos||[]).forEach(p=>nac[String(p.hembra)]=p.fecha_parto);
+  const ex=new Set((sal||[]).map(x=>String(x.hembra)));
+  let ok=0; const err=[];
+  for(const h of aretes){
+    if(!nac[h]){err.push(`${h}: no está en Registro Partos`);continue;}
+    const edad=Math.floor((new Date(fecha+'T12:00:00')-new Date(nac[h]+'T12:00:00'))/86400000);
+    const reg={hembra:h,fecha_salida:fecha,fecha_nacimiento:nac[h],edad_dias:edad,razon_original:'ENGORDA (se fue con los machos)'+(macho[h]?' | Macho: '+macho[h]:''),motivo:MOTIVO_ENGORDA,etapa:etapaPorEdad(edad)};
+    const res=ex.has(h)?await sbFetch(`salidas_crianza?hembra=eq.${h}`,'PATCH',reg):await sbFetch('salidas_crianza','POST',reg);
+    if(res.ok) ok++; else err.push(`${h}: `+(await res.text()).slice(0,80));
+  }
+  info.textContent=`✅ ${ok} guardada${ok===1?'':'s'}`+(err.length?` · ❌ ${err.join(' | ')}`:'');
+  document.getElementById('eng-aretes').value='';
+  renderEngordaLista(); loadInventario();
+}
+async function quitarEngorda(h){
+  if(!confirm(`¿Quitar ${h} de engorda? Regresa al inventario como activa.`)) return;
+  if(!await checkPass()){alert('Contraseña incorrecta');return;}
+  await sbFetch(`salidas_crianza?hembra=eq.${h}&motivo=eq.${MOTIVO_ENGORDA}`,'DELETE');
+  renderEngordaLista(); loadInventario();
 }
 
 // ==================== VAQUILLAS PARIDAS ====================
@@ -5411,12 +5479,13 @@ async function loadResumenSemanal(){
     const refracPend=todosPartos.filter(p=>p.sexo==='H'&&!p.o1_refrac&&!salidaSet.has(String(p.hembra))).length;
 
     // Inventario — igual que renderInventario
-    const todasHembras=todosPartos.filter(p=>p.sexo==='H');
+    const engS=new Set(todasSalidas.filter(esEngorda).map(s=>String(s.hembra)));
+    const todasHembras=todosPartos.filter(p=>p.sexo==='H'&&!engS.has(String(p.hembra)));
     const totalNacidas=todasHembras.length;
     const parS=window._paridas||await cargarParidas();
     const activas=todasHembras.filter(p=>!salidaSet.has(String(p.hembra))&&!parS[String(p.hembra).trim()]).length;
-    const salidasEste=todasSalidas.filter(s=>!esVentaVaq(s)&&s.fecha_salida>=desde&&s.fecha_salida<=hasta);
-    const muertasDesc=todasSalidas.filter(s=>!esVentaVaq(s)).length;
+    const salidasEste=todasSalidas.filter(s=>!esVentaVaq(s)&&!esEngorda(s)&&s.fecha_salida>=desde&&s.fecha_salida<=hasta);
+    const muertasDesc=todasSalidas.filter(s=>!esVentaVaq(s)&&!esEngorda(s)).length;
     const supervivencia=totalNacidas?Math.round((totalNacidas-muertasDesc)/totalNacidas*100):0;
 
     // Vacunación — igual que renderVacLotes
