@@ -3063,7 +3063,7 @@ async function importMachosNac(event){
     'Content-Type':'application/json','Prefer':'return=minimal,resolution=merge-duplicates'
   },body:JSON.stringify(lista)});
   if(!res.ok){const t=await res.text();console.error(t);
-    alert(/peso_nac/i.test(t)?'⚠️ Falta la columna peso_nac en Supabase (machos_crianza).':'⚠️ Error al importar. Revisa consola (F12).');return;}
+    alert(/peso_nac/i.test(t)?'⚠️ Falta la columna peso_nac en Supabase (tabla machos_crianza).\n\nEn Supabase → SQL Editor corre esta línea una sola vez:\n\nalter table machos_crianza add column if not exists peso_nac numeric;':'⚠️ Error al importar: '+t.slice(0,200));return;}
   alert(`✅ ${lista.length} machos guardados.`);
   await loadMachos(); renderMachos();
 }
