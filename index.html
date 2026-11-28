@@ -2539,7 +2539,7 @@ function renderDesarrollo(){
   }
   if(!window._partosDes||!window._salidasDes){
     Promise.all([
-      sbFetchAll('partos_crianza?select=hembra,sexo,raza,fecha_parto&order=fecha_parto.asc,hembra.asc'),
+      sbFetchAll('partos_crianza?select=hembra,sexo,raza,fecha_parto&order=fecha_parto.asc,id.asc'),
       sbFetchAll('salidas_crianza?select=hembra,fecha_salida&order=hembra.asc')
     ]).then(([pa,sa])=>{window._partosDes=Array.isArray(pa)?pa:[]; window._salidasDes=Array.isArray(sa)?sa:[]; renderDesarrollo();});
     return;
@@ -3515,7 +3515,7 @@ function etapaPorEdad(d){
 async function loadVentaVaquillas(){
   const [ventas,partos,salidas]=await Promise.all([
     sbFetchAll(`salidas_crianza?motivo=eq.${encodeURIComponent(MOTIVO_VENTA_VAQ)}&order=fecha_salida.desc,hembra.asc`),
-    sbFetchAll('partos_crianza?sexo=eq.H&select=hembra,raza,fecha_parto&order=hembra.asc'),
+    sbFetchAll('partos_crianza?sexo=eq.H&select=hembra,raza,fecha_parto&order=id.asc'),
     sbFetchAll('salidas_crianza?select=hembra,motivo,fecha_salida&order=hembra.asc')
   ]);
   window._vvVentas=ventas||[];
@@ -6257,7 +6257,7 @@ async function importCorrales(event){
 }
 async function loadCorrales(){
   const [partos, salidas, paridas] = await Promise.all([
-    sbFetchAll('partos_crianza?sexo=eq.H&select=hembra,raza,fecha_parto,corral&order=hembra.asc'),
+    sbFetchAll('partos_crianza?sexo=eq.H&select=hembra,raza,fecha_parto,corral&order=id.asc'),
     sbFetchAll('salidas_crianza?select=hembra&order=hembra.asc'),
     cargarParidas()
   ]);
