@@ -4157,54 +4157,61 @@ async function importClinica(event){
   if(!await checkPass()){alert('Contraseña incorrecta');event.target.value='';return;}
   const file=event.target.files[0];if(!file)return;event.target.value='';
   const buf=await file.arrayBuffer();
-  const wb=XLSX.read(buf,{type:'array',cellDates:true});
-  
-  let okEnfermas=0, okAltas=0, errores=0;
-  const protoMap={};
-  (window._clinProtocolos||[]).forEach(p=>{ protoMap[p.nombre.toLowerCase()]=p.id; });
+  // raw:true → las fechas llegan como número de serie de Excel (sin voltear día/mes) o como texto DD/MM/YYYY
+  const wb=XLSX.read(buf,{type:'array'});
+  if(!window._clinProtocolos||!window._clinProtocolos.length) window._clinProtocolos=await sbClin('clin_protocolos?order=nombre.asc')||[];
+  const norm=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
+  const protos=(window._clinProtocolos||[]).map(p=>({id:p.id,n:norm(p.nombre),nombre:p.nombre}));
+  const buscaProto=t=>{const n=norm(t); if(!n) return null;
+    return protos.find(p=>p.n===n)||protos.find(p=>p.n.startsWith(n)||n.startsWith(p.n))||protos.find(p=>p.n.includes(n)||n.includes(p.n))||null;};
+  const hoja=nombre=>{const w=wb.SheetNames.find(n=>norm(n)===nombre); return w?XLSX.utils.sheet_to_json(wb.Sheets[w],{header:1,defval:null,raw:true}):null;};
+  const fechaOk=f=>f&&/^\d{4}-\d{2}-\d{2}$/.test(f)&&!isNaN(new Date(f+'T12:00:00'));
 
-  // Hoja Enfermas
-  if(wb.SheetNames.includes('Enfermas')||wb.SheetNames.includes('enfermas')){
-    const wsName=wb.SheetNames.find(n=>n.toLowerCase()==='enfermas');
-    const ws=wb.Sheets[wsName];
-    const rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:null,raw:false});
-    for(let i=1;i<rows.length;i++){
-      const row=rows[i];
-      if(!row[0]||!row[1]||!row[2]) continue;
-      const hembra=String(row[0]).trim();
-      const fecha=excelDateToISO(row[1]);
-      const protoNombre=String(row[2]).trim().toLowerCase();
-      const protocolo_num=row[3]?parseInt(row[3]):1;
-      const comentario=row[4]?String(row[4]).trim():null;
-      const protocolo_id=protoMap[protoNombre];
-      if(!fecha||!protocolo_id) continue;
-      const res=await sbClin('clin_eventos','POST',{hembra, fecha_inicio:fecha, protocolo_id, protocolo_num, comentario});
-      if(res&&!res.error) okEnfermas++; else errores++;
+  // Eventos actuales para no duplicar
+  const abiertos=await sbClin('clin_eventos?fecha_alta=is.null&select=id,hembra,fecha_inicio,protocolo_id,comentario&order=fecha_inicio.desc')||[];
+  const enf=[], alt=[], omitidas=[];
+  const rowsE=hoja('enfermas')||(wb.SheetNames.length===1?XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:null,raw:true}):null);
+  if(rowsE){
+    for(let i=1;i<rowsE.length;i++){
+      const r=rowsE[i]||[]; if(r.every(v=>v==null||v==='')) continue;
+      const hembra=String(r[0]??'').trim(), fecha=excelDateToISO(r[1]), proto=buscaProto(r[2]);
+      if(!/^\d+$/.test(hembra)){omitidas.push(`Enfermas renglón ${i+1}: arete "${hembra}" no válido`);continue;}
+      if(!fechaOk(fecha)){omitidas.push(`${hembra}: fecha "${r[1]}" no válida`);continue;}
+      if(!proto){omitidas.push(`${hembra}: enfermedad "${r[2]??''}" no existe en protocolos`);continue;}
+      if(abiertos.some(e=>String(e.hembra)===hembra&&e.protocolo_id===proto.id)){omitidas.push(`${hembra}: ya está en tratamiento de ${proto.nombre}`);continue;}
+      enf.push({hembra,fecha_inicio:fecha,protocolo_id:proto.id,protocolo_num:parseInt(r[3])||1,comentario:r[4]!=null&&r[4]!==''?String(r[4]).trim():null});
     }
   }
-
-  // Hoja Altas
-  if(wb.SheetNames.find(n=>n.toLowerCase()==='altas')){
-    const wsName=wb.SheetNames.find(n=>n.toLowerCase()==='altas');
-    const ws=wb.Sheets[wsName];
-    const rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:null,raw:false});
-    for(let i=1;i<rows.length;i++){
-      const row=rows[i];
-      if(!row[0]||!row[1]) continue;
-      const hembra=String(row[0]).trim();
-      const fecha_alta=excelDateToISO(row[1]);
-      const comentario=row[2]?String(row[2]).trim():null;
-      if(!fecha_alta) continue;
-      // Find open evento for this hembra
-      const eventos=await sbClin(`clin_eventos?hembra=eq.${hembra}&fecha_alta=is.null&order=fecha_inicio.desc&limit=1`);
-      if(eventos&&eventos.length){
-        const res=await sbClin(`clin_eventos?id=eq.${eventos[0].id}`,'PATCH',{fecha_alta, comentario:comentario||eventos[0].comentario});
-        if(res&&!res.error) okAltas++; else errores++;
-      }
+  const rowsA=hoja('altas');
+  if(rowsA){
+    for(let i=1;i<rowsA.length;i++){
+      const r=rowsA[i]||[]; if(r.every(v=>v==null||v==='')) continue;
+      const hembra=String(r[0]??'').trim(), fecha=excelDateToISO(r[1]);
+      if(!/^\d+$/.test(hembra)||!fechaOk(fecha)){omitidas.push(`Altas renglón ${i+1}: arete o fecha no válidos`);continue;}
+      const ev=abiertos.find(e=>String(e.hembra)===hembra);
+      if(!ev&&!enf.some(e=>e.hembra===hembra)){omitidas.push(`${hembra}: alta sin tratamiento abierto`);continue;}
+      alt.push({hembra,fecha_alta:fecha,comentario:r[2]!=null&&r[2]!==''?String(r[2]).trim():null});
     }
   }
+  if(!enf.length&&!alt.length){
+    alert('No se importó nada.\n\n'+(omitidas.length?omitidas.slice(0,12).join('\n'):'No encontré renglones. Revisa que la hoja se llame "Enfermas" (y "Altas").')+
+      '\n\nProtocolos válidos: '+protos.map(p=>p.nombre).join(', '));
+    return;
+  }
+  if(!confirm(`Importar ${enf.length} enferma${enf.length===1?'':'s'} y ${alt.length} alta${alt.length===1?'':'s'}?`+(omitidas.length?`\n\n⚠️ Se omiten ${omitidas.length}:\n${omitidas.slice(0,10).join('\n')}${omitidas.length>10?'\n…':''}`:''))) return;
 
-  alert(`Enfermas importadas: ${okEnfermas} | Altas: ${okAltas}${errores?' | Errores: '+errores:''}`);
+  let okE=0, okA=0; const errores=[];
+  for(const e of enf){
+    const res=await sbClin('clin_eventos','POST',e);
+    if(res&&res.ok){okE++;} else {errores.push(`${e.hembra}: `+(res?(await res.text()).slice(0,100):'sin respuesta'));}
+  }
+  for(const a of alt){
+    const ev=(await sbClin(`clin_eventos?hembra=eq.${a.hembra}&fecha_alta=is.null&order=fecha_inicio.desc&limit=1`))||[];
+    if(!ev.length){errores.push(`${a.hembra}: sin tratamiento abierto`);continue;}
+    const res=await sbClin(`clin_eventos?id=eq.${ev[0].id}`,'PATCH',{fecha_alta:a.fecha_alta,comentario:a.comentario||ev[0].comentario});
+    if(res&&res.ok) okA++; else errores.push(`${a.hembra}: `+(res?(await res.text()).slice(0,100):'sin respuesta'));
+  }
+  alert(`Enfermas importadas: ${okE} | Altas: ${okA}`+(errores.length?`\n\n❌ Errores (${errores.length}):\n${errores.slice(0,6).join('\n')}`:''));
   await loadClinActivas();
 }
 
@@ -4224,9 +4231,9 @@ async function importVacunas(event){
     rows=lines.slice(1).map(line=>line.split(delim));
   } else {
     const buf=await file.arrayBuffer();
-    const wb=XLSX.read(buf,{type:'array',cellDates:true});
+    const wb=XLSX.read(buf,{type:'array'});
     const ws=wb.Sheets[wb.SheetNames[0]];
-    const arr=XLSX.utils.sheet_to_json(ws,{header:1,defval:null,raw:false});
+    const arr=XLSX.utils.sheet_to_json(ws,{header:1,defval:null,raw:true});
     rows=arr.slice(1);
   }
 
@@ -4250,7 +4257,7 @@ async function importVacunas(event){
 // ---- DATA LOAD ----
 async function loadClinActivas(){
   const [eventos, protocolos, partos] = await Promise.all([
-    sbClin('clin_eventos?order=fecha_inicio.desc&limit=500'),
+    sbClin('clin_eventos?order=fecha_inicio.desc&limit=5000'),
     sbClin('clin_protocolos?order=nombre.asc'),
     sbFetch('partos_crianza?order=fecha_parto.asc&limit=10000')
   ]);
