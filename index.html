@@ -6233,26 +6233,57 @@ async function deleteJaulas(id){
 }
 
 // ==================== CORRALES ====================
+// Archivo de patios del hato (ej. Indice | ID | CORR). Busca columnas por nombre; si no, usa col B = arete y col C = corral.
+// Actualiza por grupos (rápido), reporta aretes no encontrados y deja "Sin corral" a las activas que ya no vienen en el archivo.
 async function importCorrales(event){
   if(!await checkPass()){alert('Contraseña incorrecta');event.target.value='';return;}
   const file=event.target.files[0];if(!file)return;event.target.value='';
   const rows=await readFile(file);
   if(!rows.length){alert('Archivo vacío.');return;}
-  let ok=0,err=0,skip=0;
-  for(const row of rows){
-    const p=row.__row||[];
-    // Col 1=Vaca, Col 2=Patio
-    const hembraRaw=p[1];
-    const corralRaw=p[2];
-    if(hembraRaw==null||corralRaw==null){skip++;continue;}
-    let hembra, corral;
-    try{hembra=String(Math.round(parseFloat(hembraRaw)));}catch(e){skip++;continue;}
-    try{corral=Math.round(parseFloat(corralRaw));}catch(e){skip++;continue;}
-    if(!/^\d+$/.test(hembra)||isNaN(corral)||corral<=0){skip++;continue;}
-    const res=await sbFetch(`partos_crianza?hembra=eq.${hembra}`,'PATCH',{corral});
-    if(res&&res.ok) ok++; else err++;
+  const hdrs=Object.keys(rows[0]).filter(k=>!k.startsWith('__'));
+  const col=(re,def)=>{const i=hdrs.findIndex(h=>re.test(String(h)));return i>=0?i:def;};
+  const cA=col(/^(id|vaca|hembra|arete)$/i,1), cC=col(/^(corr|corral|patio)/i,2);
+  const mapa={}; let skip=0;
+  rows.forEach(r=>{
+    const p=r.__row||[]; const h=parseFloat(p[cA]), c=parseFloat(p[cC]);
+    if(isNaN(h)||isNaN(c)||c<=0){skip++;return;}
+    mapa[String(Math.round(h))]=Math.round(c);
+  });
+  const aretes=Object.keys(mapa);
+  if(!aretes.length){alert('No encontré aretes y corrales en el archivo.');return;}
+  if(!window._corralesPartos) await loadCorrales();
+  const sal=window._corralesSalidas||new Set();
+  const activasApp=(window._corralesPartos||[]).filter(p=>p.hembra&&/^\d+$/.test(p.hembra)&&!sal.has(String(p.hembra)));
+  const enApp=new Set((window._corralesPartos||[]).map(p=>String(p.hembra)));
+  const noEnApp=aretes.filter(a=>!enApp.has(a)).sort((a,b)=>a-b);
+  const fuera=activasApp.filter(p=>!mapa[String(p.hembra)]&&p.corral!=null).map(p=>String(p.hembra)).sort((a,b)=>a-b);
+  const lst=a=>a.length>20?a.slice(0,20).join(', ')+'…':a.join(', ');
+  let txt=`🏠 Actualizar corrales\n\n${aretes.length} aretes en el archivo (${new Set(Object.values(mapa)).size} corrales).`;
+  if(noEnApp.length) txt+=`\n\n⚠️ ${noEnApp.length} no están en Registro Partos como hembra: ${lst(noEnApp)}`;
+  if(fuera.length) txt+=`\n\n${fuera.length} activas en la app NO vienen en el archivo; quedarán "Sin corral": ${lst(fuera)}`;
+  if(!confirm(txt+'\n\n¿Continuar?')) return;
+  const resumen=document.getElementById('corrales-resumen'); if(resumen) resumen.textContent='Actualizando corrales...';
+  const patch=async(lista,corral)=>{
+    let n=0;
+    for(let i=0;i<lista.length;i+=150){
+      const chunk=lista.slice(i,i+150);
+      const res=await fetch(`${SUPABASE_URL}/rest/v1/partos_crianza?hembra=in.(${chunk.join(',')})&select=hembra`,{method:'PATCH',
+        headers:{'apikey':SUPABASE_KEY,'Authorization':`Bearer ${SUPABASE_KEY}`,'Content-Type':'application/json','Prefer':'return=representation'},
+        body:JSON.stringify({corral})});
+      if(!res.ok) throw new Error((await res.text()).slice(0,150));
+      n+=(await res.json()).length;
+    }
+    return n;
+  };
+  const porCorral={}; aretes.forEach(a=>{(porCorral[mapa[a]]=porCorral[mapa[a]]||[]).push(a);});
+  let ok=0; const err=[];
+  for(const [c,lista] of Object.entries(porCorral)){
+    try{ ok+=await patch(lista,parseInt(c)); }catch(e){ err.push(`Corral ${c}: ${e.message}`); }
   }
-  alert(`Corrales actualizados: ${ok}${err?', Errores: '+err:''}${skip?', Saltadas: '+skip:''}`);
+  let limpiadas=0;
+  if(fuera.length){ try{ limpiadas=await patch(fuera,null); }catch(e){ err.push('Sin corral: '+e.message); } }
+  alert(`Corrales actualizados: ${ok} registros`+(limpiadas?`\nQuedaron sin corral: ${limpiadas}`:'')+(skip?`\nRenglones sin arete/corral: ${skip}`:'')+(err.length?`\n\n❌ ${err.join('\n')}`:''));
+  window._corralesPartos=null;
   await loadCorrales();
 }
 async function loadCorrales(){
