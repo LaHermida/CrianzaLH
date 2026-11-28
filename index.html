@@ -4161,9 +4161,14 @@ async function importClinica(event){
   const wb=XLSX.read(buf,{type:'array'});
   if(!window._clinProtocolos||!window._clinProtocolos.length) window._clinProtocolos=await sbClin('clin_protocolos?order=nombre.asc')||[];
   const norm=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
-  const protos=(window._clinProtocolos||[]).map(p=>({id:p.id,n:norm(p.nombre),nombre:p.nombre}));
-  const buscaProto=t=>{const n=norm(t); if(!n) return null;
-    return protos.find(p=>p.n===n)||protos.find(p=>p.n.startsWith(n)||n.startsWith(p.n))||protos.find(p=>p.n.includes(n)||n.includes(p.n))||null;};
+  const diasCfg=await sbClin('clin_protocolo_dias?select=protocolo_id')||[];
+  const conMeds=new Set(diasCfg.map(d=>d.protocolo_id));
+  // Prioridad: activo > con medicamentos configurados > nombre escrito exacto (con acentos)
+  const protos=(window._clinProtocolos||[]).map(p=>({id:p.id,n:norm(p.nombre),raw:String(p.nombre||'').trim().toLowerCase(),nombre:p.nombre,
+      score:(p.activo===false?0:4)+(conMeds.has(p.id)?2:0)}));
+  const buscaProto=t=>{const n=norm(t), raw=String(t||'').trim().toLowerCase(); if(!n) return null;
+    const mejor=arr=>arr.length?arr.sort((a,b)=>(b.score+(b.raw===raw?1:0))-(a.score+(a.raw===raw?1:0)))[0]:null;
+    return mejor(protos.filter(p=>p.n===n))||mejor(protos.filter(p=>p.n.startsWith(n)||n.startsWith(p.n)))||mejor(protos.filter(p=>p.n.includes(n)||n.includes(p.n)));};
   const hoja=nombre=>{const w=wb.SheetNames.find(n=>norm(n)===nombre); return w?XLSX.utils.sheet_to_json(wb.Sheets[w],{header:1,defval:null,raw:true}):null;};
   const fechaOk=f=>f&&/^\d{4}-\d{2}-\d{2}$/.test(f)&&!isNaN(new Date(f+'T12:00:00'));
 
@@ -4198,7 +4203,9 @@ async function importClinica(event){
       '\n\nProtocolos válidos: '+protos.map(p=>p.nombre).join(', '));
     return;
   }
-  if(!confirm(`Importar ${enf.length} enferma${enf.length===1?'':'s'} y ${alt.length} alta${alt.length===1?'':'s'}?`+(omitidas.length?`\n\n⚠️ Se omiten ${omitidas.length}:\n${omitidas.slice(0,10).join('\n')}${omitidas.length>10?'\n…':''}`:''))) return;
+  const porProto={}; enf.forEach(e=>{const pn=(protos.find(p=>p.id===e.protocolo_id)||{}).nombre; porProto[pn]=(porProto[pn]||0)+1;});
+  if(!confirm(`Importar ${enf.length} enferma${enf.length===1?'':'s'} y ${alt.length} alta${alt.length===1?'':'s'}?`+
+    (enf.length?'\n\nProtocolos asignados:\n'+Object.entries(porProto).map(([k,v])=>`• ${k}: ${v}`).join('\n'):'')+(omitidas.length?`\n\n⚠️ Se omiten ${omitidas.length}:\n${omitidas.slice(0,10).join('\n')}${omitidas.length>10?'\n…':''}`:''))) return;
 
   let okE=0, okA=0; const errores=[];
   for(const e of enf){
