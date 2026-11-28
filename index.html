@@ -554,7 +554,17 @@
           <button class="btn btn-secondary btn-sm" onclick="document.getElementById('importMachosFile').click()">📥 Importar nacimientos</button>
           <input type="file" id="importMachosFile" accept=".csv,.xlsx,.xls" class="hidden" onchange="importMachosNac(event)"/>
           <button class="btn btn-secondary btn-sm" onclick="downloadMachosTemplate()">📄 Template</button>
+          <button class="btn btn-secondary btn-sm" onclick="document.getElementById('mach-pn-panel').classList.toggle('hidden')">⚖️ Peso al nacer</button>
           <button class="btn btn-primary btn-sm" onclick="openVentaMacho()">💲 Registrar venta</button>
+        </div>
+      </div>
+      <div id="mach-pn-panel" class="hidden" style="border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;margin-bottom:1rem;max-width:620px">
+        <div style="font-weight:600;margin-bottom:.3rem">⚖️ Capturar solo peso al nacer</div>
+        <div style="font-size:.8rem;color:var(--text-muted);margin-bottom:.5rem">Un macho por renglón: <b>arete y peso</b> (ej. <span class="mono">20001 38</span>). También puedes copiar y pegar las dos columnas desde Excel.</div>
+        <textarea id="mach-pn-txt" rows="6" style="width:100%;font-family:monospace;padding:.4rem;border-radius:6px;border:1px solid var(--border)" placeholder="20001 38&#10;20002 41.5"></textarea>
+        <div style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem">
+          <button class="btn btn-primary btn-sm" onclick="guardarPesoNacMachos()">💾 Guardar pesos</button>
+          <span id="mach-pn-info" style="font-size:.82rem;color:var(--text-muted)"></span>
         </div>
       </div>
       <div id="machos-section"><p style="color:var(--text-muted)">Cargando...</p></div>
@@ -847,9 +857,12 @@
         <div style="display:flex;gap:.5rem;align-items:center">
           <span id="corrales-resumen" style="font-size:.85rem;color:var(--text-muted)"></span>
           <button class="btn btn-secondary" onclick="document.getElementById('importCorralesFile').click()">📥 Actualizar Corrales</button>
+          <button class="btn btn-secondary" onclick="document.getElementById('compCorralesFile').click()">🔍 Comparar con archivo</button>
+          <input type="file" id="compCorralesFile" accept=".csv,.xlsx,.xls" class="hidden" onchange="compararCorrales(event)"/>
           <input type="file" id="importCorralesFile" accept=".csv,.xlsx,.xls" class="hidden" onchange="importCorrales(event)"/>
         </div>
       </div>
+      <div id="corrales-comparacion"></div>
       <div id="corrales-container">
         <p style="color:var(--text-muted);padding:1rem">Cargando...</p>
       </div>
@@ -3066,6 +3079,32 @@ async function importMachosNac(event){
     alert(/peso_nac/i.test(t)?'⚠️ Falta la columna peso_nac en Supabase (tabla machos_crianza).\n\nEn Supabase → SQL Editor corre esta línea una sola vez:\n\nalter table machos_crianza add column if not exists peso_nac numeric;':'⚠️ Error al importar: '+t.slice(0,200));return;}
   alert(`✅ ${lista.length} machos guardados.`);
   await loadMachos(); renderMachos();
+}
+
+// Solo actualiza peso_nac de machos ya registrados (no toca fecha de nacimiento ni lo demás)
+async function guardarPesoNacMachos(){
+  const info=document.getElementById('mach-pn-info');
+  const lineas=document.getElementById('mach-pn-txt').value.split(/\n/).map(l=>l.trim()).filter(Boolean);
+  const items=[], malas=[];
+  lineas.forEach(l=>{const m=l.match(/^(\d+)[\s,;:\t]+(\d+(?:[.,]\d+)?)/); if(!m){malas.push(l);return;}
+    const pn=parseFloat(m[2].replace(',','.')); if(pn<10||pn>80){malas.push(l+' (peso fuera de 10–80)');return;} items.push({arete:m[1],pn});});
+  if(!items.length){info.textContent='⚠️ No encontré renglones "arete peso".';return;}
+  if(!await checkPass()){alert('Contraseña incorrecta');return;}
+  info.textContent='Guardando...';
+  const ok=[], noEx=[], err=[];
+  for(let i=0;i<items.length;i+=10){
+    await Promise.all(items.slice(i,i+10).map(async it=>{
+      const res=await fetch(`${SUPABASE_URL}/rest/v1/machos_crianza?arete=eq.${it.arete}&select=arete`,{method:'PATCH',
+        headers:{'apikey':SUPABASE_KEY,'Authorization':`Bearer ${SUPABASE_KEY}`,'Content-Type':'application/json','Prefer':'return=representation'},
+        body:JSON.stringify({peso_nac:it.pn})});
+      if(!res.ok){err.push(await res.text());return;}
+      const r=await res.json(); (r.length?ok:noEx).push(it.arete);
+    }));
+  }
+  if(err.length&&/peso_nac/i.test(err[0])){
+    info.innerHTML='❌ Falta la columna en Supabase. En SQL Editor corre:<br><code>alter table machos_crianza add column if not exists peso_nac numeric;</code>';return;}
+  info.textContent=`✅ ${ok.length} guardados`+(noEx.length?` · ⚠️ ${noEx.length} sin registro de nacimiento: ${noEx.sort((a,b)=>a-b).join(', ')}`:'')+(malas.length?` · ${malas.length} renglones no válidos`:'')+(err.length?` · ❌ ${err.length} errores`:'');
+  if(ok.length){document.getElementById('mach-pn-txt').value=noEx.map(a=>items.find(x=>x.arete===a)).map(x=>x.arete+' '+x.pn).join('\n'); await loadMachos(); renderMachos();}
 }
 
 function escHtmlM(s){ return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
@@ -6286,6 +6325,41 @@ async function importCorrales(event){
   window._corralesPartos=null;
   await loadCorrales();
 }
+// Lee el archivo de patios y muestra diferencias contra la app, sin escribir nada
+async function leerPatios(file){
+  const rows=await readFile(file); if(!rows.length) return {};
+  const hdrs=Object.keys(rows[0]).filter(k=>!k.startsWith('__'));
+  const col=(re,def)=>{const i=hdrs.findIndex(h=>re.test(String(h)));return i>=0?i:def;};
+  const cA=col(/^(id|vaca|hembra|arete)$/i,1), cC=col(/^(corr|corral|patio)/i,2);
+  const mapa={}; rows.forEach(r=>{const p=r.__row||[];const h=parseFloat(p[cA]),c=parseFloat(p[cC]);if(!isNaN(h)&&!isNaN(c)&&c>0)mapa[String(Math.round(h))]=Math.round(c);});
+  return mapa;
+}
+async function compararCorrales(event){
+  const file=event.target.files[0]; if(!file) return; event.target.value='';
+  const mapa=await leerPatios(file);
+  if(!Object.keys(mapa).length){alert('No encontré aretes y corrales en el archivo.');return;}
+  window._corralesPartos=null; await loadCorrales();
+  const sal=window._corralesSalidas||new Set();
+  const app={}; (window._corralesPartos||[]).forEach(p=>{if(p.hembra&&/^\d+$/.test(p.hembra)) app[String(p.hembra)]={corral:p.corral!=null?String(p.corral):null,salida:sal.has(String(p.hembra))};});
+  const dif=[];
+  Object.entries(mapa).forEach(([a,c])=>{
+    const x=app[a];
+    if(!x) dif.push({a,arch:c,app:'—',nota:'No está en Registro Partos como hembra'});
+    else if(x.salida) dif.push({a,arch:c,app:x.corral||'—',nota:'En la app tiene salida / parida / engorda'});
+    else if(x.corral!==String(c)) dif.push({a,arch:c,app:x.corral||'Sin corral',nota:'Corral distinto'});
+  });
+  Object.entries(app).forEach(([a,x])=>{ if(!x.salida&&!mapa[a]) dif.push({a,arch:'—',app:x.corral||'Sin corral',nota:'Activa en la app pero NO viene en el archivo'}); });
+  dif.sort((x,y)=>parseInt(x.a)-parseInt(y.a));
+  const cuenta={}; dif.forEach(d=>cuenta[d.nota]=(cuenta[d.nota]||0)+1);
+  document.getElementById('corrales-comparacion').innerHTML=`<div style="border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;margin-bottom:1rem">
+    <div style="display:flex;justify-content:space-between;align-items:center"><b>🔍 Archivo vs app</b><button class="btn btn-secondary btn-sm" onclick="document.getElementById('corrales-comparacion').innerHTML=''">✕</button></div>
+    <div style="font-size:.85rem;margin:.4rem 0">${Object.keys(mapa).length} en el archivo · ${Object.keys(mapa).length-dif.filter(d=>d.arch!=='—').length} coinciden · ${dif.length} diferencias</div>
+    ${Object.entries(cuenta).map(([k,v])=>`<div style="font-size:.82rem">• ${k}: <b>${v}</b></div>`).join('')}
+    ${dif.length?`<div class="table-wrap" style="max-height:360px;overflow:auto;margin-top:.5rem"><table><thead><tr><th>Arete</th><th>Corral archivo</th><th>Corral app</th><th>Qué pasa</th></tr></thead><tbody>
+      ${dif.map(d=>`<tr><td class="mono" style="font-weight:600">${d.a}</td><td class="mono">${d.arch}</td><td class="mono">${d.app}</td><td style="font-size:.82rem">${d.nota}</td></tr>`).join('')}
+    </tbody></table></div>`:'<div style="color:#2d6a4f;font-weight:600;margin-top:.4rem">✅ Todo coincide</div>'}</div>`;
+}
+
 async function loadCorrales(){
   const [partos, salidas, paridas] = await Promise.all([
     sbFetchAll('partos_crianza?sexo=eq.H&select=hembra,raza,fecha_parto,corral&order=id.asc'),
