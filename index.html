@@ -556,7 +556,18 @@
           <button class="btn btn-secondary btn-sm" onclick="downloadMachosTemplate()">📄 Template</button>
           <button class="btn btn-secondary btn-sm" onclick="document.getElementById('mach-pn-panel').classList.toggle('hidden')">⚖️ Peso al nacer</button>
           <button class="btn btn-primary btn-sm" onclick="openVentaMacho()">💲 Registrar venta</button>
+          <button class="btn btn-secondary btn-sm" style="border-color:#c62828;color:#c62828" onclick="document.getElementById('mach-muerte-panel').classList.toggle('hidden');document.getElementById('mm-fecha').value||(document.getElementById('mm-fecha').value=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10))">💀 Registrar muerte</button>
         </div>
+      </div>
+      <div id="mach-muerte-panel" class="hidden" style="border:1px solid #c62828;border-radius:8px;padding:.8rem 1rem;margin-bottom:1rem;max-width:620px">
+        <div style="font-weight:600;margin-bottom:.3rem">💀 Registrar muerte de machos</div>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center">
+          <input type="text" id="mm-aretes" placeholder="Aretes, ej. 20031, 20045" style="padding:.35rem .6rem;border-radius:6px;border:1px solid var(--border);min-width:200px"/>
+          <input type="date" id="mm-fecha" style="padding:.35rem .6rem;border-radius:6px;border:1px solid var(--border)"/>
+          <input type="text" id="mm-causa" placeholder="Causa (opcional)" style="padding:.35rem .6rem;border-radius:6px;border:1px solid var(--border);min-width:160px"/>
+          <button class="btn btn-primary btn-sm" onclick="guardarMuerteMacho()">💾 Guardar</button>
+        </div>
+        <div id="mm-info" style="font-size:.82rem;color:var(--text-muted);margin-top:.4rem"></div>
       </div>
       <div id="mach-pn-panel" class="hidden" style="border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;margin-bottom:1rem;max-width:620px">
         <div style="font-weight:600;margin-bottom:.3rem">⚖️ Capturar solo peso al nacer</div>
@@ -3007,7 +3018,7 @@ function renderMachos(){
 
   // Machos vendidos
   const animMap={}; animales.forEach(a=>animMap[a.hembra]=a);
-  const vendidos=Object.values(ventaMap).map(m=>{
+  const vendidos=Object.values(ventaMap).filter(m=>!esMuerteMacho(m)).map(m=>{
     const ar=String(m.arete).trim(), a=animMap[ar];
     const nac=m.fecha_nac||(a&&a.nac)||null;
     const edad=nac?Math.round((toD(m.fecha_venta)-toD(nac))/DAY):null;
@@ -3029,6 +3040,38 @@ function renderMachos(){
       <td><button class="btn btn-secondary btn-sm" title="Editar venta" onclick="openVentaMacho('${v.arete}')">✏️</button>
         <button class="btn btn-secondary btn-sm" title="Cancelar venta (regresa a activos)" onclick="cancelarVentaMacho('${v.arete}')">↩️</button></td></tr>`).join('')+
     '</tbody></table></div></div>';
+  }
+
+  // Muertes
+  const muertes=(window._machos||[]).filter(m=>m.fecha_venta&&esMuerteMacho(m)).map(m=>{
+    const ar=String(m.arete).trim(), a=animMap[ar], nac=m.fecha_nac||(a&&a.nac)||null;
+    return {arete:ar,fecha:m.fecha_venta,nac,edad:nac?Math.round((toD(m.fecha_venta)-toD(nac))/DAY):null,causa:String(m.destino||'').replace(/^MUERTE\s*·?\s*/i,'')};
+  }).sort((x,y)=>parseInt(x.arete)-parseInt(y.arete));
+  if(muertes.length){
+    html+=`<br><button class="btn btn-secondary btn-sm" style="margin:.5rem 0" onclick="toggleDesList('mach-muertes',this)">💀 Machos muertos (${muertes.length}) ▼</button>
+    <div id="mach-muertes" style="display:none"><div class="table-wrap"><table><thead><tr><th>Arete</th><th>Nacimiento</th><th>Fecha muerte</th><th>Edad</th><th>Causa</th><th></th></tr></thead><tbody>`+
+    muertes.map(v=>`<tr><td class="mono" style="font-weight:600">${v.arete}</td><td class="mono">${fmtFecha(v.nac)}</td><td class="mono">${fmtFecha(v.fecha)}</td>
+      <td class="mono">${v.edad!=null?v.edad+'d':'—'}</td><td>${escHtmlM(v.causa)||'—'}</td>
+      <td><button class="btn btn-secondary btn-sm" title="Quitar muerte (regresa a activos)" onclick="cancelarVentaMacho('${v.arete}')">↩️</button></td></tr>`).join('')+
+    '</tbody></table></div></div>';
+  }
+
+  // Supervivencia anual por año de nacimiento: (nacidos − muertos) / nacidos. Vendidos cuentan como vivos.
+  const porAnio={};
+  (window._machos||[]).forEach(m=>{
+    const ar=String(m.arete).trim(), a=animMap[ar], nac=m.fecha_nac||(a&&a.nac);
+    if(!nac) return; const y=String(nac).slice(0,4);
+    const r=porAnio[y]=porAnio[y]||{n:0,muertos:0,vendidos:0};
+    r.n++; if(m.fecha_venta){ if(esMuerteMacho(m)) r.muertos++; else r.vendidos++; }
+  });
+  const anios=Object.keys(porAnio).sort().reverse();
+  if(anios.length){
+    html+=`<div class="kpi-group-label" style="margin-top:1.2rem">🛡️ Supervivencia anual de machos (por año de nacimiento)</div>
+    <div class="table-wrap" style="max-width:640px"><table><thead><tr><th>Año</th><th>Nacidos</th><th>Muertos</th><th>Vendidos</th><th>Activos</th><th>% Supervivencia</th></tr></thead><tbody>`+
+    anios.map(y=>{const r=porAnio[y], act=r.n-r.muertos-r.vendidos, pc=r.n?Math.round((r.n-r.muertos)/r.n*1000)/10:0;
+      const cl=pc>=95?'gdp-ok':pc>=90?'gdp-warn':'gdp-bad';
+      return `<tr><td style="font-weight:600">${y}</td><td class="mono">${r.n}</td><td class="mono">${r.muertos}</td><td class="mono">${r.vendidos}</td><td class="mono">${act}</td><td class="mono ${cl}" style="font-weight:700">${pc}%</td></tr>`;}).join('')+
+    `</tbody></table></div><p style="font-size:.76rem;color:var(--text-muted)">Cuenta los machos registrados con su nacimiento (import de nacimientos o pesadas). Los vendidos cuentan como vivos. Verde ≥95%, naranja ≥90%.</p>`;
   }
   cont.innerHTML=html;
 }
@@ -3262,8 +3305,39 @@ async function guardarVentaMacho(){
   renderVmGrid(); renderVmSel();
 }
 
+// Muerte de macho: se guarda como salida con destino "MUERTE" (y la causa), sin peso. No cuenta como venta.
+function esMuerteMacho(m){return /^MUERTE/i.test(String(m&&m.destino||''));}
+async function guardarMuerteMacho(){
+  const info=document.getElementById('mm-info');
+  const aretes=[...new Set(document.getElementById('mm-aretes').value.split(/[\s,;]+/).filter(x=>/^\d+$/.test(x)))];
+  const fecha=document.getElementById('mm-fecha').value, causa=document.getElementById('mm-causa').value.trim();
+  if(!aretes.length||!fecha){info.textContent='⚠️ Pon aretes y fecha.';return;}
+  if(!window._ventaOk){ if(!await checkPass()){alert('Contraseña incorrecta');return;} window._ventaOk=true; }
+  if(!window._machos) await loadMachos();
+  const byAr={}; (window._machos||[]).forEach(m=>byAr[String(m.arete)]=m);
+  const vend=aretes.filter(a=>byAr[a]&&byAr[a].fecha_venta&&!esMuerteMacho(byAr[a]));
+  if(!confirm(`💀 Registrar muerte de ${aretes.length} macho${aretes.length===1?'':'s'}: ${aretes.sort((a,b)=>a-b).join(', ')}\nFecha: ${fmtFecha(fecha)}${causa?'\nCausa: '+causa:''}`+
+    (vend.length?`\n\n⚠️ Estos tenían venta registrada y se cambia a muerte: ${vend.join(', ')}`:'')+'\n\n¿Guardar?')) return;
+  const destino='MUERTE'+(causa?' · '+causa:'');
+  const err=[];
+  for(const a of aretes){
+    let res;
+    if(byAr[a]) res=await sbFetch(`machos_crianza?arete=eq.${a}`,'PATCH',{fecha_venta:fecha,peso_venta:null,destino});
+    else{
+      const ref=(window._desarrollo||[]).filter(r=>String(r.hembra).trim()===a&&r.edad_dias!=null).sort((x,y)=>x.fecha.localeCompare(y.fecha))[0];
+      const nac=ref?new Date(new Date(ref.fecha+'T12:00:00')-ref.edad_dias*86400000).toISOString().slice(0,10):null;
+      res=await sbFetch('machos_crianza','POST',{arete:a,fecha_nac:nac,fecha_venta:fecha,peso_venta:null,destino});
+    }
+    if(!res.ok) err.push(a+': '+(await res.text()).slice(0,80));
+  }
+  info.innerHTML=err.length?`❌ ${err.join(' | ')}`:`<span style="color:#2d6a4f">✅ ${aretes.length} muerte${aretes.length===1?'':'s'} registrada${aretes.length===1?'':'s'}</span>`;
+  document.getElementById('mm-aretes').value='';
+  window._vmPool=null;
+  await loadMachos(); renderMachos();
+}
+
 async function cancelarVentaMacho(arete){
-  if(!confirm(`¿Cancelar la venta del ${arete}? Regresa a la lista de activos.`)) return;
+  if(!confirm(`¿Quitar la venta/muerte del ${arete}? Regresa a la lista de activos.`)) return;
   if(!window._ventaOk){ if(!await checkPass()){alert('Contraseña incorrecta');return;} window._ventaOk=true; }
   const res=await sbFetch(`machos_crianza?arete=eq.${encodeURIComponent(arete)}`,'PATCH',{fecha_venta:null,peso_venta:null,destino:null});
   if(!res.ok){alert('⚠️ Error. Revisa consola (F12).');console.error(await res.text());return;}
