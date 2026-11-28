@@ -5110,6 +5110,28 @@ async function deleteProtocolo(id){
   if(!await checkPass()){alert('Contraseña incorrecta');return;}
   const eventos = await sbClin(`clin_eventos?protocolo_id=eq.${id}&select=id`);
   if(eventos && eventos.length){
+    // Opción: pasar sus becerras a otro protocolo y borrar este (para duplicados, ej. Neumonia / Neumonía)
+    const todos = await sbClin('clin_protocolos?order=nombre.asc')||[];
+    const este = todos.find(p=>p.id===id);
+    const otros = todos.filter(p=>p.id!==id);
+    const lista = otros.map((p,i)=>`${i+1}. ${p.nombre}${p.activo===false?' (oculto)':''}`).join('\n');
+    const resp = prompt(`"${este?este.nombre:'Este protocolo'}" tiene ${eventos.length} registro(s) de becerras.\n\nPara borrarlo, escribe el NÚMERO del protocolo al que quieres pasar esas becerras:\n\n${lista}\n\n(Deja vacío y da Aceptar para solo ocultarlo, o Cancelar para no hacer nada)`,'');
+    if(resp===null) return;
+    const n=parseInt(resp);
+    if(resp.trim()!==''){
+      const destino=otros[n-1];
+      if(!destino){alert('Número no válido.');return;}
+      if(!confirm(`¿Pasar ${eventos.length} registro(s) de "${este?este.nombre:''}" a "${destino.nombre}" y eliminar "${este?este.nombre:''}"?`)) return;
+      const mv = await sbClin(`clin_eventos?protocolo_id=eq.${id}`,'PATCH',{protocolo_id:destino.id});
+      if(!mv.ok){ alert('No se pudieron pasar los registros:\n'+await mv.text()); return; }
+      await sbClin(`clin_protocolo_dias?protocolo_id=eq.${id}`,'DELETE');
+      const del = await sbClin(`clin_protocolos?id=eq.${id}`,'DELETE');
+      if(!del.ok){ alert('Los registros se pasaron a "'+destino.nombre+'", pero no se pudo borrar el protocolo:\n'+await del.text()); }
+      else alert(`Listo: ${eventos.length} registro(s) pasados a "${destino.nombre}" y protocolo eliminado.`);
+      await loadClinAdmin();
+      if(typeof loadClinActivas==='function') loadClinActivas();
+      return;
+    }
     if(!confirm(`Este protocolo tiene ${eventos.length} registro(s) de becerras (activos o históricos) y no se puede borrar sin perder ese historial.\n\n¿Deseas ocultarlo en su lugar? Ya no aparecerá para nuevos registros, pero el historial existente se conserva intacto.`)) return;
     const res = await sbClin(`clin_protocolos?id=eq.${id}`,'PATCH',{activo:false});
     if(!res.ok){ alert('No se pudo ocultar el protocolo:\n'+await res.text()); return; }
