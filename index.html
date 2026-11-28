@@ -662,10 +662,13 @@
               <th>Nacidas</th>
               <th>Activas</th>
               <th>% Superv.</th>
-              <th>Salidas</th>
+              <th>Salidas<br><small>muertes/desc.</small></th>
+              <th>Paridas</th>
+              <th>Vendidas<br><small>vaquilla</small></th>
+              <th>% Cierre<br><small>cuando ya no quedan activas</small></th>
             </tr>
           </thead>
-          <tbody id="inv-lote-body"><tr><td colspan="6" class="empty">Cargando...</td></tr></tbody>
+          <tbody id="inv-lote-body"><tr><td colspan="9" class="empty">Cargando...</td></tr></tbody>
         </table>
       </div>
     </div>
@@ -3236,12 +3239,13 @@ function getISOWeek(date){
 async function loadInventario(){
   const desde=document.getElementById('inv-desde')?.value;
   const hasta=document.getElementById('inv-hasta')?.value;
-  let q='partos_crianza?order=fecha_parto.asc';
+  let q='partos_crianza?order=fecha_parto.asc,id.asc';
   if(desde) q+=`&fecha_parto=gte.${desde}`;
   if(hasta) q+=`&fecha_parto=lte.${hasta}`;
   const [partos, todasSalidas] = await Promise.all([
-    sbFetch(q),
-    sbFetchAll('salidas_crianza?order=fecha_salida.asc,hembra.asc')
+    sbFetchAll(q),
+    sbFetchAll('salidas_crianza?order=fecha_salida.asc,hembra.asc'),
+    cargarParidas()
   ]);
   // Filter salidas to only hembras born in the date range
   const hembraSet=new Set((partos||[]).map(p=>p.hembra).filter(Boolean));
@@ -3266,6 +3270,8 @@ function renderInventario(partos, salidas){
   // Build salida map by hembra
   const salidaMap={};
   salidas.forEach(s=>{ salidaMap[s.hembra]=s; });
+  const paridas=window._paridas||{};
+  const esParida=h=>!!paridas[String(h).trim()]&&!salidaMap[h];
 
   // Only count hembras vivas (not MTA, not aborto)
   const hembras=partos.filter(p=>
@@ -3282,13 +3288,14 @@ function renderInventario(partos, salidas){
     if(!loteMap[key]) loteMap[key]={key,year:d.getFullYear(),mes:d.getMonth(),nacidas:[],salidas:[]};
     loteMap[key].nacidas.push(p);
     if(salidaMap[p.hembra]) loteMap[key].salidas.push(salidaMap[p.hembra]);
+    else if(esParida(p.hembra)) (loteMap[key].paridas=loteMap[key].paridas||[]).push(p);
   });
 
   const lotes=Object.values(loteMap).sort((a,b)=>a.key.localeCompare(b.key));
 
   // Render listado activas
   const hoy=new Date();
-  const activas=hembras.filter(p=>!salidaMap[p.hembra]).sort((a,b)=>parseInt(a.hembra)-parseInt(b.hembra));
+  const activas=hembras.filter(p=>!salidaMap[p.hembra]&&!esParida(p.hembra)).sort((a,b)=>parseInt(a.hembra)-parseInt(b.hembra));
   const activasBody=document.getElementById('inv-activas-body');
   if(!activas.length){
     activasBody.innerHTML='<tr><td colspan="5" class="empty">Sin becerras activas.</td></tr>';
@@ -3319,11 +3326,12 @@ function renderInventario(partos, salidas){
   const ventasVaq=salidasTodas.filter(esVentaVaq);
   const salidasFiltradas=salidasTodas.filter(s=>!esVentaVaq(s)); // ventas de vaquillas no cuentan como salida
   const totalSalidas=salidasFiltradas.length;
-  const totalActivas=totalNacidas-totalSalidas-ventasVaq.length;
+  const totalParidas=hembras.filter(p=>esParida(p.hembra)).length;
+  const totalActivas=totalNacidas-totalSalidas-ventasVaq.length-totalParidas;
   const pctSuperv=totalNacidas?Math.round((totalNacidas-totalSalidas)/totalNacidas*100):0;
 
   // Show ultimo arete activo y ultima salida
-  const ultActiva=hembras.filter(p=>!salidaMap[p.hembra]).sort((a,b)=>parseInt(b.hembra)-parseInt(a.hembra))[0];
+  const ultActiva=hembras.filter(p=>!salidaMap[p.hembra]&&!esParida(p.hembra)).sort((a,b)=>parseInt(b.hembra)-parseInt(a.hembra))[0];
   const ultSalida=salidasFiltradas.filter(s=>/^\d+$/.test(String(s.hembra||'').trim())).sort((a,b)=>new Date(b.fecha_salida)-new Date(a.fecha_salida))[0];
   const ultInvEl=document.getElementById('ultimo-inv');
   if(ultInvEl){
@@ -3336,8 +3344,9 @@ function renderInventario(partos, salidas){
   document.getElementById('inv-kpis').innerHTML=
     kpiCard('Total Nacidas (hembras)',totalNacidas,'','','',false)+
     kpiCard('Activas en Hato',totalActivas,'',totalNacidas?`${Math.round(totalActivas/totalNacidas*100)}% de las nacidas`:'','',false)+
-    kpiCard('% Supervivencia',`${pctSuperv}%`,'','vendidas como vaquilla cuentan como vivas','',false)+
-    kpiCard('Total Salidas',totalSalidas,'','sin contar ventas de vaquillas','',false)+
+    kpiCard('% Supervivencia',`${pctSuperv}%`,'','paridas y vendidas como vaquilla cuentan como vivas','',false)+
+    kpiCard('Total Salidas',totalSalidas,'','muertes y descartes','',false)+
+    kpiCard('Paridas (pasaron al hato)',totalParidas,'','','',false)+
     kpiCard('Vendidas como vaquilla',ventasVaq.length,'','','',false);
 
   // Etapa table - calculate how many reached each stage
@@ -3371,12 +3380,13 @@ function renderInventario(partos, salidas){
 
   // Lote table
   const loteBody=document.getElementById('inv-lote-body');
-  if(!lotes.length){loteBody.innerHTML='<tr><td colspan="6" class="empty">Sin datos.</td></tr>';return;}
+  if(!lotes.length){loteBody.innerHTML='<tr><td colspan="9" class="empty">Sin datos.</td></tr>';return;}
   loteBody.innerHTML=lotes.map(lote=>{
     const n=lote.nacidas.length;
     const s=lote.salidas.filter(x=>!esVentaVaq(x));
     const vend=lote.salidas.length-s.length;
-    const activas=n-lote.salidas.length;
+    const par=(lote.paridas||[]).length;
+    const activas=n-lote.salidas.length-par;
     const pct=n?Math.round((n-s.length)/n*100):0;
     const totalSalidasLote=s.length;
     // Arete range
@@ -3389,9 +3399,30 @@ function renderInventario(partos, salidas){
       <td class="mono" style="text-align:center">${n}</td>
       <td class="mono" style="text-align:center">${activas}</td>
       <td class="mono ${pctClass}" style="text-align:center">${pct}%</td>
-      <td class="mono" style="text-align:center">${totalSalidasLote} (${n?Math.round(totalSalidasLote/n*100):0}%)${vend?` <small style="color:var(--text-muted)">· ${vend} vend.</small>`:''}</td>
+      <td class="mono" style="text-align:center">${totalSalidasLote} (${n?Math.round(totalSalidasLote/n*100):0}%)</td>
+      <td class="mono" style="text-align:center">${par||'—'}</td>
+      <td class="mono" style="text-align:center">${vend||'—'}</td>
+      <td class="mono" style="text-align:center">${activas<=0?`<span class="${pctClass}" style="font-weight:700">✅ ${pct}%</span>`:`<small style="color:var(--text-muted)">abierto · ${activas} activas</small>`}</td>
     </tr>`;
   }).join('');
+}
+
+// ==================== VAQUILLAS PARIDAS ====================
+// Una hembra de crianza que ya aparece como madre en Registro Partos pasó al hato: sale de activas y de corrales,
+// y cuenta como sobreviviente. Se exige que haya parido al menos 540 días después de nacer (evita cruces de aretes).
+async function cargarParidas(){
+  const rows=await sbFetchAll('partos_crianza?select=hembra,fecha_parto,madre_vaca,madre_vaquilla&order=fecha_parto.asc,id.asc');
+  const nac={}; rows.forEach(r=>{const h=String(r.hembra||'').trim(); if(/^\d+$/.test(h)&&!nac[h]) nac[h]=r.fecha_parto;});
+  const par={};
+  rows.forEach(r=>{
+    [r.madre_vaquilla,r.madre_vaca].forEach(m=>{
+      const h=String(m||'').trim(); if(!h||!nac[h]||par[h]) return;
+      const dias=(new Date(r.fecha_parto+'T12:00:00')-new Date(nac[h]+'T12:00:00'))/86400000;
+      if(dias>=540) par[h]=r.fecha_parto;
+    });
+  });
+  window._paridas=par;
+  return par;
 }
 
 // ==================== VENTA DE VAQUILLAS ====================
@@ -5382,7 +5413,8 @@ async function loadResumenSemanal(){
     // Inventario — igual que renderInventario
     const todasHembras=todosPartos.filter(p=>p.sexo==='H');
     const totalNacidas=todasHembras.length;
-    const activas=todasHembras.filter(p=>!salidaSet.has(String(p.hembra))).length;
+    const parS=window._paridas||await cargarParidas();
+    const activas=todasHembras.filter(p=>!salidaSet.has(String(p.hembra))&&!parS[String(p.hembra).trim()]).length;
     const salidasEste=todasSalidas.filter(s=>!esVentaVaq(s)&&s.fecha_salida>=desde&&s.fecha_salida<=hasta);
     const muertasDesc=todasSalidas.filter(s=>!esVentaVaq(s)).length;
     const supervivencia=totalNacidas?Math.round((totalNacidas-muertasDesc)/totalNacidas*100):0;
@@ -6155,12 +6187,14 @@ async function importCorrales(event){
   await loadCorrales();
 }
 async function loadCorrales(){
-  const [partos, salidas] = await Promise.all([
-    sbFetch('partos_crianza?sexo=eq.H&select=hembra,raza,fecha_parto,corral&limit=10000'),
-    sbFetch('salidas_crianza?select=hembra&limit=10000')
+  const [partos, salidas, paridas] = await Promise.all([
+    sbFetchAll('partos_crianza?sexo=eq.H&select=hembra,raza,fecha_parto,corral&order=hembra.asc'),
+    sbFetchAll('salidas_crianza?select=hembra&order=hembra.asc'),
+    cargarParidas()
   ]);
   window._corralesPartos = partos||[];
-  window._corralesSalidas = new Set((salidas||[]).map(s=>String(s.hembra)));
+  // Salidas + vaquillas que ya parieron (pasaron al hato)
+  window._corralesSalidas = new Set([...(salidas||[]).map(s=>String(s.hembra)),...Object.keys(paridas||{})]);
   renderCorrales();
 }
 
