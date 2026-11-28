@@ -2994,7 +2994,8 @@ function renderMachos(){
       <td class="mono ${adgClass(u.gdp)}">${u.sosp?'<span class="gdp-bad">⚠️ revisar</span>':f3(u.gdp)}</td>
       <td class="mono ${adgClass(a.gTot)}">${f3(a.gTot)}</td>
       <td class="mono ${adgClass(gdpNac(a.hembra,u.fecha,u.peso))}">${f3(gdpNac(a.hembra,u.fecha,u.peso))}</td>
-      <td><button class="btn btn-secondary btn-sm" title="Registrar venta" onclick="openVentaMacho('${a.hembra}')">💲</button></td></tr>`;}).join(''):'<tr><td colspan="13" class="empty">Sin machos para el filtro.</td></tr>')+
+      <td style="white-space:nowrap"><button class="btn btn-secondary btn-sm" title="Registrar venta" onclick="openVentaMacho('${a.hembra}')">💲</button>
+        <button class="btn btn-secondary btn-sm" title="Registrar muerte" onclick="muerteMachoIndividual('${a.hembra}')">💀</button></td></tr>`;}).join(''):'<tr><td colspan="13" class="empty">Sin machos para el filtro.</td></tr>')+
   '</tbody></table></div>'+
   (bajas.length?`<p style="font-size:.78rem;color:var(--text-muted)">Excluidos por no estar en la lista de nacimientos (baja): ${bajas.join(', ')}</p>`:'')+
   (animales.some(a=>!a.nacExacta)?'<p style="font-size:.78rem;color:var(--text-muted)">≈ nacimiento calculado con la EDAD del archivo de pesajes (falta en nacimientos de machos).</p>':'');
@@ -3307,6 +3308,13 @@ async function guardarVentaMacho(){
 
 // Muerte de macho: se guarda como salida con destino "MUERTE" (y la causa), sin peso. No cuenta como venta.
 function esMuerteMacho(m){return /^MUERTE/i.test(String(m&&m.destino||''));}
+// Desde el renglón: abre el panel de muerte con ese arete ya puesto
+function muerteMachoIndividual(ar){
+  const pnl=document.getElementById('mach-muerte-panel'); pnl.classList.remove('hidden');
+  const f=document.getElementById('mm-fecha'); if(!f.value) f.value=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+  document.getElementById('mm-aretes').value=ar; document.getElementById('mm-info').textContent='';
+  pnl.scrollIntoView({behavior:'smooth',block:'center'}); document.getElementById('mm-causa').focus();
+}
 async function guardarMuerteMacho(){
   const info=document.getElementById('mm-info');
   const aretes=[...new Set(document.getElementById('mm-aretes').value.split(/[\s,;]+/).filter(x=>/^\d+$/.test(x)))];
