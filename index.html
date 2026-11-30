@@ -554,6 +554,7 @@
           <button class="btn btn-secondary btn-sm" onclick="document.getElementById('importMachosFile').click()">📥 Importar nacimientos</button>
           <input type="file" id="importMachosFile" accept=".csv,.xlsx,.xls" class="hidden" onchange="importMachosNac(event)"/>
           <button class="btn btn-secondary btn-sm" onclick="downloadMachosTemplate()">📄 Template</button>
+          <button class="btn btn-primary btn-sm" onclick="abrirPesadaMachos()">📏 Capturar pesada</button>
           <button class="btn btn-secondary btn-sm" onclick="document.getElementById('mach-pn-panel').classList.toggle('hidden')">⚖️ Peso al nacer</button>
           <button class="btn btn-primary btn-sm" onclick="openVentaMacho()">💲 Registrar venta</button>
           <button class="btn btn-secondary btn-sm" style="border-color:#c62828;color:#c62828" onclick="document.getElementById('mach-muerte-panel').classList.toggle('hidden');document.getElementById('mm-fecha').value||(document.getElementById('mm-fecha').value=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10))">💀 Registrar muerte</button>
@@ -568,6 +569,19 @@
           <button class="btn btn-primary btn-sm" onclick="guardarMuerteMacho()">💾 Guardar</button>
         </div>
         <div id="mm-info" style="font-size:.82rem;color:var(--text-muted);margin-top:.4rem"></div>
+      </div>
+      <div id="mach-pes-panel" class="hidden" style="border:1px solid #2d6a4f;border-radius:8px;padding:.8rem 1rem;margin-bottom:1rem;max-width:620px">
+        <div style="font-weight:600;margin-bottom:.3rem">📏 Capturar pesada de machos</div>
+        <div style="font-size:.8rem;color:var(--text-muted);margin-bottom:.5rem">Un macho por renglón: <b>arete y peso</b> (ej. <span class="mono">20001 152</span>). Puedes copiar y pegar las dos columnas desde Excel. Si no pones corral, se usa el de su última pesada.</div>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin-bottom:.5rem">
+          <label style="font-size:.82rem">Fecha de la pesada</label><input type="date" id="mp-fecha" style="padding:.3rem .5rem;border-radius:6px;border:1px solid var(--border)"/>
+          <label style="font-size:.82rem">Corral (opcional)</label><input type="text" id="mp-corral" inputmode="numeric" style="width:70px;padding:.3rem .5rem;border-radius:6px;border:1px solid var(--border)"/>
+        </div>
+        <textarea id="mp-txt" rows="8" style="width:100%;font-family:monospace;padding:.4rem;border-radius:6px;border:1px solid var(--border)" placeholder="20001 152&#10;20002 147.5"></textarea>
+        <div style="display:flex;gap:.5rem;align-items:center;margin-top:.5rem;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" onclick="guardarPesadaMachos()">💾 Guardar pesada</button>
+          <span id="mp-info" style="font-size:.82rem;color:var(--text-muted)"></span>
+        </div>
       </div>
       <div id="mach-pn-panel" class="hidden" style="border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;margin-bottom:1rem;max-width:620px">
         <div style="font-weight:600;margin-bottom:.3rem">⚖️ Capturar solo peso al nacer</div>
@@ -3123,6 +3137,56 @@ async function importMachosNac(event){
     alert(/peso_nac/i.test(t)?'⚠️ Falta la columna peso_nac en Supabase (tabla machos_crianza).\n\nEn Supabase → SQL Editor corre esta línea una sola vez:\n\nalter table machos_crianza add column if not exists peso_nac numeric;':'⚠️ Error al importar: '+t.slice(0,200));return;}
   alert(`✅ ${lista.length} machos guardados.`);
   await loadMachos(); renderMachos();
+}
+
+// Pesada manual de machos → pesajes_desarrollo (misma tabla que el import MEDIR)
+function abrirPesadaMachos(){
+  const pnl=document.getElementById('mach-pes-panel'); pnl.classList.toggle('hidden');
+  const f=document.getElementById('mp-fecha');
+  if(!f.value){const d=new Date(Date.now()-new Date().getTimezoneOffset()*60000); f.value=d.toISOString().slice(0,10);}
+  if(!pnl.classList.contains('hidden')) document.getElementById('mp-txt').focus();
+}
+async function guardarPesadaMachos(){
+  const info=document.getElementById('mp-info');
+  const fecha=document.getElementById('mp-fecha').value, corralG=document.getElementById('mp-corral').value.trim()||null;
+  if(!fecha){info.textContent='⚠️ Falta la fecha.';return;}
+  const items=[], malas=[];
+  document.getElementById('mp-txt').value.split(/\n/).map(l=>l.trim()).filter(Boolean).forEach(l=>{
+    const m=l.match(/^(\d+)[\s,;:\t]+(\d+(?:[.,]\d+)?)/); if(!m){malas.push(l);return;}
+    const peso=parseFloat(m[2].replace(',','.')); if(peso<20||peso>900){malas.push(l+' (peso raro)');return;}
+    items.push({ar:m[1],peso});
+  });
+  if(!items.length){info.textContent='⚠️ No encontré renglones "arete peso".';return;}
+  const dup=items.map(x=>x.ar).filter((a,i,arr)=>arr.indexOf(a)!==i);
+  if(dup.length){info.textContent='⚠️ Aretes repetidos: '+[...new Set(dup)].join(', ');return;}
+  if(!await checkPass()){alert('Contraseña incorrecta');return;}
+  const des=window._desarrollo||await loadDesarrollo();
+  if(!window._machos) await loadMachos();
+  const nac={}; (window._machos||[]).forEach(m=>{if(m.fecha_nac) nac[String(m.arete)]=m.fecha_nac;});
+  const ult={}; des.forEach(r=>{const h=String(r.hembra).trim(); if(!ult[h]||r.fecha>=ult[h].fecha) ult[h]=r;});
+  const ya=new Set(des.filter(r=>r.fecha===fecha).map(r=>String(r.hembra).trim()));
+  const regs=items.filter(x=>!ya.has(x.ar)).map(x=>{
+    const u=ult[x.ar]; let edad=null;
+    if(nac[x.ar]) edad=Math.round((new Date(fecha+'T12:00:00')-new Date(nac[x.ar]+'T12:00:00'))/86400000);
+    else if(u&&u.edad_dias!=null) edad=u.edad_dias+Math.round((new Date(fecha+'T12:00:00')-new Date(u.fecha+'T12:00:00'))/86400000);
+    return {hembra:x.ar,fecha,peso:x.peso,altura:null,corral:corralG||(u&&u.corral)||null,edad_dias:edad};
+  });
+  const repetidas=items.length-regs.length;
+  const nuevosAr=regs.filter(r=>!ult[r.hembra]&&!nac[r.hembra]).map(r=>r.hembra);
+  const bajaron=regs.filter(r=>ult[r.hembra]&&r.peso<ult[r.hembra].peso).map(r=>`${r.hembra} (${ult[r.hembra].peso}→${r.peso})`);
+  if(!regs.length){info.textContent=`Ya estaban capturadas en esa fecha (${repetidas}).`;return;}
+  if(!confirm(`📏 Pesada de machos del ${fmtFecha(fecha)}\n\nA guardar: ${regs.length}`+(repetidas?`\nYa capturadas en esa fecha (se omiten): ${repetidas}`:'')+
+    (nuevosAr.length?`\n\n⚠️ Sin registro previo: ${nuevosAr.join(', ')}`:'')+(bajaron.length?`\n\n⚠️ Pesan menos que en su pesada anterior: ${bajaron.slice(0,10).join(', ')}`:'')+
+    (malas.length?`\n\nRenglones no válidos: ${malas.length}`:'')+'\n\n¿Guardar?')) return;
+  info.textContent='Guardando...';
+  const res=await fetch(`${SUPABASE_URL}/rest/v1/pesajes_desarrollo?on_conflict=hembra,fecha,peso`,{method:'POST',headers:{
+    'apikey':SUPABASE_KEY,'Authorization':`Bearer ${SUPABASE_KEY}`,'Content-Type':'application/json','Prefer':'return=minimal,resolution=ignore-duplicates'},
+    body:JSON.stringify(regs)});
+  if(!res.ok){info.textContent='❌ Error: '+(await res.text()).slice(0,150);return;}
+  const prom=regs.reduce((a,r)=>a+r.peso,0)/regs.length;
+  info.innerHTML=`<span style="color:#2d6a4f">✅ ${regs.length} pesadas guardadas · prom ${prom.toFixed(1)} kg</span>`;
+  document.getElementById('mp-txt').value='';
+  await loadDesarrollo(); renderMachos();
 }
 
 // Solo actualiza peso_nac de machos ya registrados (no toca fecha de nacimiento ni lo demás)
