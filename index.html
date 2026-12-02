@@ -4661,7 +4661,7 @@ function renderClinActivas(){
         <td class="mono">${edad}d</td>
         <td>${proto?.nombre||'—'}</td>
         <td class="mono" style="font-weight:600;color:#2d6a4f">P${protocoloNum}</td>
-        <td class="mono">${fmtFecha(e.fecha_inicio)}</td>
+        <td class="mono" style="white-space:nowrap">${fmtFecha(e.fecha_inicio)} <button class="btn btn-secondary btn-sm" style="padding:0 .3rem" title="Editar fecha de inicio" onclick="editarInicio(${e.id},'${e.fecha_inicio}',null)">✏️</button></td>
         <td class="mono" style="text-align:center">${diaLabel}</td>
         <td style="font-size:.82rem">${meds}</td>
         <td style="font-size:.82rem">${e.comentario||'—'}</td>
@@ -4688,7 +4688,7 @@ function renderClinActivas(){
       return `<tr>
         <td class="mono" style="font-weight:600">${e.hembra}</td>
         <td>${proto?.nombre||'—'} <span style="color:#2d6a4f;font-size:.8rem">P${protocoloNum}</span></td>
-        <td class="mono">${fmtFecha(e.fecha_inicio)}</td>
+        <td class="mono" style="white-space:nowrap">${fmtFecha(e.fecha_inicio)} <button class="btn btn-secondary btn-sm" style="padding:0 .3rem" title="Editar fecha de inicio" onclick="editarInicio(${e.id},'${e.fecha_inicio}','${e.fecha_alta}')">✏️</button></td>
         <td class="mono">${fmtFecha(e.fecha_alta)}</td>
         <td class="mono" style="text-align:center">${dias}d</td>
         <td style="font-size:.82rem">${e.comentario||'—'}</td>
@@ -5371,6 +5371,20 @@ async function editarAlta(id,actual,inicio){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(iso)||isNaN(new Date(iso+'T12:00:00'))){alert('Fecha inválida. Usa DD/MM/YYYY');return;}
   if(inicio&&iso<inicio){alert('La fecha de alta no puede ser antes del inicio ('+isoToDDMM(inicio)+').');return;}
   await sbClin(`clin_eventos?id=eq.${id}`,'PATCH',{fecha_alta:iso});
+  await loadClinActivas();
+}
+
+async function editarInicio(id,actual,alta){
+  if(!await checkPass()){alert('Contraseña incorrecta');return;}
+  const fecha=prompt('Nueva fecha de INICIO de tratamiento (DD/MM/YYYY):',isoToDDMM(actual));
+  if(fecha===null||!fecha.trim()) return;
+  const iso=ddmmToISO(fecha.trim());
+  if(!iso||!/^\d{4}-\d{2}-\d{2}$/.test(iso)||isNaN(new Date(iso+'T12:00:00'))){alert('Fecha inválida. Usa DD/MM/YYYY');return;}
+  const hoy=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+  if(iso>hoy){alert('La fecha de inicio no puede ser en el futuro.');return;}
+  if(alta&&alta!=='null'&&iso>alta){alert('El inicio no puede ser después del alta ('+isoToDDMM(alta)+').');return;}
+  const res=await sbClin(`clin_eventos?id=eq.${id}`,'PATCH',{fecha_inicio:iso});
+  if(!res||!res.ok){alert('No se pudo guardar.');return;}
   await loadClinActivas();
 }
 
