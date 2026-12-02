@@ -2198,16 +2198,7 @@ async function renderUltimoSubido(){
     const ultDes=des.length?des.reduce((mx,r)=>r.fecha>mx?r.fecha:mx,''):null;
     const lec=await sbFetch('pesajes_crianza?select=fecha&order=fecha.desc&limit=1');
     const ultLec=Array.isArray(lec)&&lec.length?String(lec[0].fecha).slice(0,10):null;
-    // Último macho registrado: arete más alto (20000+) entre nacimientos de machos y pesadas
-    const mach=window._machos||await loadMachos();
-    let ultM=null;
-    (mach||[]).forEach(m=>{const n=parseInt(m.arete); if(n>=20000&&(!ultM||n>ultM.n)) ultM={n,nac:m.fecha_nac,fuente:'nacimiento'};});
-    des.forEach(r=>{const n=parseInt(r.hembra); if(n>=20000&&(!ultM||n>ultM.n)) ultM={n,nac:null,fecha:r.fecha,fuente:'pesada'};});
-    const chipM=ultM?`<div style="background:var(--surface,#fff);border:1px solid var(--border);border-radius:8px;padding:.6rem .9rem;border-left:4px solid #1565c0">
-      <div style="font-size:.75rem;color:var(--text-muted)">🐂 Último macho registrado</div>
-      <div style="font-weight:700;font-size:1.05rem" class="mono">${ultM.n}</div>
-      <div style="font-size:.78rem">${ultM.nac?'Nació '+fmtFecha(ultM.nac):ultM.fecha?'Primera vez visto en pesada del '+fmtFecha(ultM.fecha):'Sin fecha de nacimiento'}</div></div>`:'';
-    el.innerHTML=chip('📏 Último mes subido — Desarrollo (MEDIR)',ultDes)+chip('🍼 Último mes subido — Pesajes etapa leche',ultLec)+chipM;
+    el.innerHTML=chip('📏 Último mes subido — Desarrollo (MEDIR)',ultDes)+chip('🍼 Último mes subido — Pesajes etapa leche',ultLec);
   }catch(e){console.error('ultimo subido',e);}
 }
 
@@ -2987,7 +2978,12 @@ function renderMachos(){
   const delta=(a,b,dec)=>a!=null&&b!=null?` (${a-b>=0?'+':''}${(a-b).toFixed(dec)} vs ${mesLbl(meses[1])})`:'';
   const gTots=lista.filter(a=>a.gTot!=null).map(a=>a.gTot);
 
+  // Último macho registrado: arete más alto (20000+) entre nacimientos y pesadas
+  let ultM=null;
+  (window._machos||[]).forEach(m=>{const n=parseInt(m.arete); if(n>=20000&&(!ultM||n>ultM.n)) ultM={n,nac:m.fecha_nac};});
+  data.forEach(r=>{const n=parseInt(r.hembra); if(n>=20000&&(!ultM||n>ultM.n)) ultM={n,nac:nacMap[String(n)]||null,pes:r.fecha};});
   let html='<div class="kpi-group-label">📊 Indicadores</div><div class="kpi-grid" style="margin-bottom:1.5rem">'+
+    (ultM?kpiCard('🐂 Último macho registrado',`<span class="mono">${ultM.n}</span>`,'',ultM.nac?'nació '+fmtFecha(ultM.nac):ultM.pes?'aparece desde la pesada del '+fmtFecha(ultM.pes):'','',false):'')+
     kpiCard('Machos en lista',lista.length,'',soloAct?`pesados desde ${fmtFecha(limite)}`:'todos los registrados','',false)+
     (rU?kpiCard(`GDP prom ${mesLbl(meses[0])}`,rU.gdp!=null?`<span class="${adgClass(rU.gdp)}">${rU.gdp.toFixed(3)} kg/día</span>`:'—','',`vs pesada anterior · ${rU.nG} machos`+delta(rU.gdp,rP&&rP.gdp,3),'',false):'')+
     (rU?kpiCard('% con GDP ≥ 0.8',rU.ok!=null?Math.round(rU.ok)+'%':'—','',rU.bajo!=null?`${Math.round(rU.bajo)}% bajo 0.6 kg/día`:'','',false):'')+
