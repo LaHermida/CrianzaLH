@@ -4668,6 +4668,7 @@ function renderClinActivas(){
         <td style="white-space:nowrap">
           <button class="btn btn-secondary btn-sm" onclick="subirProtocolo(${e.id},${protocoloNum})" title="Subir al siguiente protocolo">⬆️ P${protocoloNum+1}</button>
           <button class="btn btn-primary btn-sm" onclick="darAlta(${e.id})">Alta</button>
+          <button class="btn btn-secondary btn-sm" style="border-color:#c62828;color:#c62828" title="Registrar muerte" onclick="muerteEnTratamiento(${e.id})">💀</button>
           <button class="btn btn-danger btn-sm" onclick="deleteClinEvento(${e.id})">🗑</button>
         </td>
       </tr>`;
@@ -4687,7 +4688,7 @@ function renderClinActivas(){
       const protocoloNum = e.protocolo_num||1;
       return `<tr>
         <td class="mono" style="font-weight:600">${e.hembra}</td>
-        <td>${proto?.nombre||'—'} <span style="color:#2d6a4f;font-size:.8rem">P${protocoloNum}</span></td>
+        <td>${esMuerteClin(e)?'<span style="color:#c62828;font-weight:700">💀 Murió</span> · ':''}${proto?.nombre||'—'} <span style="color:#2d6a4f;font-size:.8rem">P${protocoloNum}</span></td>
         <td class="mono" style="white-space:nowrap">${fmtFecha(e.fecha_inicio)} <button class="btn btn-secondary btn-sm" style="padding:0 .3rem" title="Editar fecha de inicio" onclick="editarInicio(${e.id},'${e.fecha_inicio}','${e.fecha_alta}')">✏️</button></td>
         <td class="mono">${fmtFecha(e.fecha_alta)}</td>
         <td class="mono" style="text-align:center">${dias}d</td>
@@ -5374,6 +5375,37 @@ async function editarAlta(id,actual,inicio){
   await loadClinActivas();
 }
 
+// Muerte durante tratamiento: cierra el evento (comentario "MUERTE ...") y registra la salida en Inventario
+function esMuerteClin(e){return /^MUERTE/i.test(String(e&&e.comentario||''));}
+async function muerteEnTratamiento(id){
+  const e=(window._clinEventos||[]).find(x=>x.id===id); if(!e) return;
+  const proto=(window._clinProtocolos||[]).find(p=>p.id===e.protocolo_id);
+  if(!await checkPass()){alert('Contraseña incorrecta');return;}
+  const hoy=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+  const f=prompt(`💀 Muerte de la becerra ${e.hembra}\n\nFecha de muerte (DD/MM/YYYY):`,isoToDDMM(hoy));
+  if(f===null) return;
+  const iso=ddmmToISO(f.trim());
+  if(!iso||!/^\d{4}-\d{2}-\d{2}$/.test(iso)||isNaN(new Date(iso+'T12:00:00'))){alert('Fecha inválida. Usa DD/MM/YYYY');return;}
+  if(iso<e.fecha_inicio){alert('La muerte no puede ser antes del inicio del tratamiento ('+isoToDDMM(e.fecha_inicio)+').');return;}
+  const causa=prompt('Causa de muerte:',proto?proto.nombre:'');
+  if(causa===null) return;
+  const c=(causa||proto?.nombre||'').trim();
+  if(!confirm(`¿Registrar muerte de ${e.hembra} el ${isoToDDMM(iso)}${c?' por '+c:''}?\n\nSe cierra el tratamiento y se registra la salida en Inventario.`)) return;
+  // 1) cerrar tratamiento
+  const r1=await sbClin(`clin_eventos?id=eq.${id}`,'PATCH',{fecha_alta:iso,comentario:'MUERTE'+(c?' · '+c:'')+(e.comentario?' | '+e.comentario:'')});
+  if(!r1||!r1.ok){alert('No se pudo cerrar el tratamiento.');return;}
+  // 2) salida en inventario
+  const parto=(window._clinPartos||[]).find(p=>String(p.hembra)===String(e.hembra));
+  const nac=parto?parto.fecha_parto:null;
+  const edad=nac?Math.floor((new Date(iso+'T12:00:00')-new Date(nac+'T12:00:00'))/86400000):null;
+  const reg={hembra:String(e.hembra),fecha_salida:iso,fecha_nacimiento:nac,edad_dias:edad,razon_original:(c||'MUERTE EN TRATAMIENTO').toUpperCase(),motivo:clasificarMotivo(c),etapa:etapaPorEdad(edad)};
+  const ex=await sbFetch(`salidas_crianza?hembra=eq.${encodeURIComponent(reg.hembra)}&select=hembra`);
+  const r2=Array.isArray(ex)&&ex.length?await sbFetch(`salidas_crianza?hembra=eq.${encodeURIComponent(reg.hembra)}`,'PATCH',reg):await sbFetch('salidas_crianza','POST',reg);
+  if(!r2.ok) alert('El tratamiento se cerró, pero no se pudo registrar la salida:\n'+(await r2.text()).slice(0,150));
+  window._salidas=null; window._salidasDes=null;
+  await loadClinActivas();
+}
+
 async function editarInicio(id,actual,alta){
   if(!await checkPass()){alert('Contraseña incorrecta');return;}
   const fecha=prompt('Nueva fecha de INICIO de tratamiento (DD/MM/YYYY):',isoToDDMM(actual));
@@ -5770,11 +5802,12 @@ async function loadDashMorbilidad(){
   const evts = eventos||[];
   const totalCasos = evts.length;
   const activos = evts.filter(e=>!e.fecha_alta).length;
-  const altas = evts.filter(e=>e.fecha_alta).length;
-  const pctRecup = totalCasos ? Math.round(altas/totalCasos*100) : 0;
+  const muertesClin = evts.filter(e=>e.fecha_alta&&esMuerteClin(e)).length;
+  const altas = evts.filter(e=>e.fecha_alta&&!esMuerteClin(e)).length;
+  const pctRecup = (altas+muertesClin) ? Math.round(altas/(altas+muertesClin)*100) : 0;
 
   // Días promedio de tratamiento (solo cerrados)
-  const cerrados = evts.filter(e=>e.fecha_alta);
+  const cerrados = evts.filter(e=>e.fecha_alta&&!esMuerteClin(e));
   const diasProm = cerrados.length ? Math.round(
     cerrados.reduce((s,e)=>{
       const ini=new Date(e.fecha_inicio+'T00:00:00');
@@ -5793,7 +5826,8 @@ async function loadDashMorbilidad(){
     kpiCard('Casos Totales', totalCasos,'','','',false)+
     kpiCard('Activos Ahora', activos,'','','',false)+
     kpiCard('Altas', altas,'','','',false)+
-    kpiCard('% Recuperación', pctRecup+'%','','','',false)+
+    kpiCard('Muertes en tratamiento', muertesClin,'','','',false)+
+    kpiCard('% Recuperación', pctRecup+'%','','altas ÷ (altas + muertes)','',false)+
     kpiCard('Días Prom. Trat.', diasProm+'d','','','',false)+
     kpiCard('Tasa Morbilidad', tasaMorb+'%','','% becerras que enfermaron','',false);
 
