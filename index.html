@@ -3510,12 +3510,7 @@ function renderInventario(partos, salidas){
     activasBody.innerHTML=activas.map(p=>{
       const nac=new Date(p.fecha_parto+'T12:00:00');
       const dias=Math.floor((hoy-nac)/86400000);
-      let etapaActual='';
-      if(dias<=65) etapaActual='Etapa 1 - Leche';
-      else if(dias<=90) etapaActual='Etapa 2 - Jaulas';
-      else if(dias<=150) etapaActual='Etapa 3 - AYC';
-      else if(dias<=365) etapaActual='Etapa 4 - 5-11m';
-      else etapaActual='Etapa 5 - 12m a Gest.';
+      const etapaActual=(etapaObj(dias)||{}).corto||'—';
       return `<tr>
         <td class="mono" style="font-weight:600">${p.hembra}</td>
         <td class="mono">${fmtFecha(p.fecha_parto)}</td>
@@ -3557,13 +3552,8 @@ function renderInventario(partos, salidas){
     kpiCard('Vendidas como vaquilla',ventasVaq.length,'','','',false);
 
   // Etapa table - calculate how many reached each stage
-  const etapasDef=[
-    {nombre:'Etapa 1 - Leche (0-65d)',      min:0,   max:65},
-    {nombre:'Etapa 2 - Jaulas (66-90d)',     min:66,  max:90},
-    {nombre:'Etapa 3 - AYC (91-150d)',       min:91,  max:150},
-    {nombre:'Etapa 4 - 5-11m (151-365d)',    min:151, max:365},
-    {nombre:'Etapa 5 - 12m a Gestación',     min:366, max:99999}
-  ];
+  const etapasDef=ETAPAS_CRIANZA;
+  const etapaDe=s=>{const e=etapaObj(edadSalida(s)); return e?e.nombre:s.etapa;};
 
   // For each hembra, track at what age she left (if she left)
   const salidaEdadMap={};
@@ -3573,8 +3563,8 @@ function renderInventario(partos, salidas){
   let acumuladaSalidas=0;
   etapaBody.innerHTML=etapasDef.map((etapa,idx)=>{
     const iniciaronN = totalNacidas - acumuladaSalidas;
-    const todasSalidasEtapa=salidasFiltradas.filter(s=>s.etapa===etapa.nombre).length;
-    acumuladaSalidas+=todasSalidasEtapa+ventasVaq.filter(s=>s.etapa===etapa.nombre).length;
+    const todasSalidasEtapa=salidasFiltradas.filter(s=>etapaDe(s)===etapa.nombre).length;
+    acumuladaSalidas+=todasSalidasEtapa+ventasVaq.filter(s=>etapaDe(s)===etapa.nombre).length;
     const pct=iniciaronN?Math.round(todasSalidasEtapa/iniciaronN*100):0;
     const pctClass=pct>=15?'gdp-bad':pct>=8?'gdp-warn':'gdp-ok';
 
@@ -3694,13 +3684,21 @@ function vvParse(s){
   const num=v=>v!=null&&v!==''?parseFloat(String(v).replace(/[$,]/g,'')):null;
   return {destino:g(/Destino:\s*([^|]*)/),peso:num(g(/Peso:\s*([\d.,]+)/)),precio:num(g(/Precio:\s*\$?([\d.,]+)/))};
 }
-function etapaPorEdad(d){
-  if(d==null) return null;
-  if(d<=65) return 'Etapa 1 - Leche (0-65d)';
-  if(d<=90) return 'Etapa 2 - Jaulas (66-90d)';
-  if(d<=150) return 'Etapa 3 - AYC (91-150d)';
-  if(d<=365) return 'Etapa 4 - 5-11m (151-365d)';
-  return 'Etapa 5 - 12m a Gestación';
+// Etapas de crianza (una sola definición para salidas, inventario y morbilidad)
+const ETAPAS_CRIANZA=[
+  {nombre:'Etapa 1 - Leche jaulas (0-30d)', corto:'Etapa 1 - Leche jaulas', min:0,   max:30},
+  {nombre:'Etapa 2 - Nodriza (31-77d)',     corto:'Etapa 2 - Nodriza',      min:31,  max:77},
+  {nombre:'Etapa 3 - AYC (78-150d)',        corto:'Etapa 3 - AYC',          min:78,  max:150},
+  {nombre:'Etapa 4 - 5-11m (151-365d)',     corto:'Etapa 4 - 5-11m',        min:151, max:365},
+  {nombre:'Etapa 5 - 12m a Gestación',      corto:'Etapa 5 - 12m a Gest.',  min:366, max:99999}
+];
+function etapaObj(d){ if(d==null||isNaN(d)) return null; return ETAPAS_CRIANZA.find(e=>d>=e.min&&d<=e.max)||ETAPAS_CRIANZA[ETAPAS_CRIANZA.length-1]; }
+function etapaPorEdad(d){ const e=etapaObj(d); return e?e.nombre:null; }
+// Edad a la salida: edad_dias, o fecha_salida − fecha_nacimiento
+function edadSalida(s){
+  if(s.edad_dias!=null&&s.edad_dias!=='') return parseInt(s.edad_dias);
+  if(s.fecha_salida&&s.fecha_nacimiento) return Math.floor((new Date(s.fecha_salida+'T12:00:00')-new Date(s.fecha_nacimiento+'T12:00:00'))/86400000);
+  return null;
 }
 async function loadVentaVaquillas(){
   const [ventas,partos,salidas]=await Promise.all([
@@ -3953,15 +3951,7 @@ async function importSalidas(event){
     if(yaExisten.has(hembra.trim())) return null;
 
     const motivo=clasificarMotivo(razon_original||'');
-    let etapa=null;
-    if(edad_dias!=null){
-      const d=parseInt(edad_dias);
-      if(d<=65) etapa='Etapa 1 - Leche (0-65d)';
-      else if(d<=90) etapa='Etapa 2 - Jaulas (66-90d)';
-      else if(d<=150) etapa='Etapa 3 - AYC (91-150d)';
-      else if(d<=365) etapa='Etapa 4 - 5-11m (151-365d)';
-      else etapa='Etapa 5 - 12m a Gestación';
-    }
+    const etapa=edad_dias!=null?etapaPorEdad(parseInt(edad_dias)):null;
     return {hembra, fecha_salida, fecha_nacimiento, edad_dias, razon_original, motivo, etapa};
   }).filter(r=>r);
 
@@ -5893,13 +5883,7 @@ async function loadDashMorbilidad(){
     </tr>`).join('') || '<tr><td colspan="7" class="empty">Sin datos.</td></tr>';
 
   // Por etapa (basado en edad al inicio del evento)
-  const etapasDef=[
-    {n:'Etapa 1 - Leche (0-65d)',min:0,max:65},
-    {n:'Etapa 2 - Jaulas (66-90d)',min:66,max:90},
-    {n:'Etapa 3 - AYC (91-150d)',min:91,max:150},
-    {n:'Etapa 4 - 5-11m (151-365d)',min:151,max:365},
-    {n:'Etapa 5 - 12m+',min:366,max:99999}
-  ];
+  const etapasDef=ETAPAS_CRIANZA.map(e=>({n:e.nombre,min:e.min,max:e.max}));
   const porEtapa={};
   etapasDef.forEach(e=>{ porEtapa[e.n]=0; });
   evts.forEach(e=>{
