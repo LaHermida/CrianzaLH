@@ -5750,7 +5750,7 @@ async function loadResumenSemanal(){
       const dias=Math.floor((new Date(ultimo.fecha+'T12:00:00')-new Date(p.fecha_parto+'T12:00:00'))/86400000);
       if(dias<=0)return;
       const gdp=parseFloat(ultimo.peso)/dias;
-      const e=dias<=65?'E1':dias<=90?'E2':dias<=150?'E3':dias<=365?'E4':'E5';
+      const e=dias<=30?'E1':dias<=77?'E2':dias<=150?'E3':dias<=365?'E4':'E5';
       if(!gdpData[e])gdpData[e]={sum:0,n:0};
       gdpData[e].sum+=gdp;gdpData[e].n++;
     });
@@ -5763,7 +5763,7 @@ async function loadResumenSemanal(){
     const pl=_rsModo==='semana'?'esta semana':'este mes';
 
     const motivosEste=salidasEste.reduce((m,s)=>{const k=s.motivo||'Otro';m[k]=(m[k]||0)+1;return m;},{});
-    const en={E1:'Leche (0-65d)',E2:'Jaulas (66-90d)',E3:'AYC (91-150d)',E4:'5-11m (151-365d)',E5:'12m+'};
+    const en={E1:'Leche jaulas (0-30d)',E2:'Nodriza (31-77d)',E3:'AYC (78-150d)',E4:'5-11m (151-365d)',E5:'12m+'};
 
     let html='';
     html+=`<div style="${ss}">${sh('🐄','Partos')}${kr([['Nacimientos '+pl,partosEste.length,'#2d6a4f'],['Período anterior',partosAnt.length,'#888'],['Hembras',hembrasEste,'#2d6a4f'],['Machos',machosEste,'#888'],['MTA/Abortos',mtaEste,'#c62828'],['Refrac. pendientes',refracPend,refracPend>0?'#c77800':'#2d6a4f']])}</div>`;
