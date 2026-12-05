@@ -4552,14 +4552,17 @@ async function importVacunas(event){
 
 // ---- DATA LOAD ----
 async function loadClinActivas(){
-  const [eventos, protocolos, partos] = await Promise.all([
+  // También carga los días/medicamentos de protocolos (antes solo se cargaban al entrar a Admin Clínico)
+  const [eventos, protocolos, partos, dias] = await Promise.all([
     sbClin('clin_eventos?order=fecha_inicio.desc&limit=5000'),
     sbClin('clin_protocolos?order=nombre.asc'),
-    sbFetch('partos_crianza?order=fecha_parto.asc&limit=10000')
+    sbFetchAll('partos_crianza?select=hembra,sexo,raza,fecha_parto&order=fecha_parto.asc,id.asc'),
+    sbClin('clin_protocolo_dias?order=protocolo_id.asc,protocolo_num.asc')
   ]);
   window._clinEventos = eventos||[];
   window._clinProtocolos = protocolos||[];
   window._clinPartos = partos||[];
+  if(Array.isArray(dias)) window._clinProtocoloDias = dias;
   renderClinActivas();
 }
 
@@ -5503,7 +5506,8 @@ async function deleteCalVac(id){
 }
 
 // ---- MODALS ----
-function openClinEventoModal(){
+async function openClinEventoModal(){
+  if(!window._clinProtocoloDias||!window._clinProtocoloDias.length) window._clinProtocoloDias = await sbClin('clin_protocolo_dias?order=protocolo_id.asc,protocolo_num.asc')||[];
   const protos = (window._clinProtocolos||[]).filter(p=>p.activo!==false);
   const sel = document.getElementById('clin-evento-proto');
   sel.innerHTML = '<option value="">-- Seleccionar --</option>' +
@@ -5520,7 +5524,7 @@ function onClinProtoChange(){
   const proto_id = parseInt(document.getElementById('clin-evento-proto').value);
   if(!proto_id) return;
   const pDias = (window._clinProtocoloDias||[]).filter(d=>d.protocolo_id===proto_id);
-  const maxProto = pDias.length ? Math.max(...pDias.map(d=>d.protocolo_num||d.dia)) : 4;
+  const maxProto = pDias.length ? Math.max(...pDias.map(d=>d.protocolo_num||d.dia||1)) : 5;
   const sel = document.getElementById('clin-evento-proto-num');
   sel.innerHTML = '';
   for(let i=1;i<=maxProto;i++){
