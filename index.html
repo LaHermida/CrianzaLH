@@ -792,6 +792,19 @@
           <tbody id="clin-altas-body"><tr><td colspan="7" class="empty">Cargando...</td></tr></tbody>
         </table>
       </div>
+
+      <!-- Historial clínico -->
+      <div class="kpi-group-label" style="margin-top:1.5rem">📚 Historial clínico por becerra</div>
+      <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-bottom:.6rem">
+        <input type="text" id="clin-hist-buscar" inputmode="numeric" placeholder="🔍 Buscar arete…" style="padding:.4rem .7rem;border-radius:6px;border:1px solid var(--border);min-width:180px"
+          oninput="renderClinHistorial()" onkeydown="if(event.key==='Enter')renderClinHistorial()"/>
+        <select id="clin-hist-periodo" onchange="renderClinHistorial()" style="padding:.35rem .5rem;border-radius:6px;border:1px solid var(--border)">
+          <option value="">Todo el historial</option><option value="90">Últimos 90 días</option><option value="180">Últimos 6 meses</option><option value="365">Último año</option>
+        </select>
+        <label style="font-size:.82rem;display:flex;align-items:center;gap:.3rem"><input type="checkbox" id="clin-hist-vivas" checked onchange="renderClinHistorial()"/> Solo activas en el hato</label>
+      </div>
+      <div id="clin-hist-detalle"></div>
+      <div id="clin-hist-ranking"></div>
     </div>
 
     <!-- ===== VACUNACION ===== -->
@@ -4690,6 +4703,76 @@ function renderClinActivas(){
       </tr>`;
     }).join('');
   }
+  renderClinHistorial();
+}
+
+// ---- HISTORIAL CLÍNICO: ranking de becerras con más tratamientos + búsqueda por arete ----
+async function renderClinHistorial(){
+  const det=document.getElementById('clin-hist-detalle'), rk=document.getElementById('clin-hist-ranking');
+  if(!det||!rk) return;
+  if(!window._clinSalidasSet){
+    const sal=await sbFetchAll('salidas_crianza?select=hembra,motivo,fecha_salida&order=hembra.asc');
+    window._clinSalidasMap={}; (sal||[]).forEach(x=>window._clinSalidasMap[String(x.hembra)]=x);
+    window._clinSalidasSet=new Set(Object.keys(window._clinSalidasMap));
+  }
+  const evts=window._clinEventos||[], protos={}; (window._clinProtocolos||[]).forEach(p=>protos[p.id]=p.nombre);
+  const partos={}; (window._clinPartos||[]).forEach(p=>partos[String(p.hembra)]=p);
+  const hoy=new Date(); const dias=(a,b)=>Math.round((new Date((b||hoy.toISOString().slice(0,10))+'T12:00:00')-new Date(a+'T12:00:00'))/86400000);
+  const per=parseInt(document.getElementById('clin-hist-periodo').value)||0;
+  const desde=per?new Date(hoy-per*86400000).toISOString().slice(0,10):'';
+  const soloVivas=document.getElementById('clin-hist-vivas').checked;
+  const q=document.getElementById('clin-hist-buscar').value.trim();
+  const estadoH=h=>{const sl=window._clinSalidasMap[h]; if(!sl) return '<span style="color:#2d6a4f">Activa</span>';
+    return `<span style="color:${/vaquilla|engorda/i.test(sl.motivo||'')?'#1565c0':'#c62828'}">Salida: ${sl.motivo||'—'} (${fmtFecha(sl.fecha_salida)})</span>`;};
+
+  // Detalle de una becerra
+  if(q){
+    const ev=evts.filter(e=>String(e.hembra)===q).sort((a,b)=>a.fecha_inicio.localeCompare(b.fecha_inicio));
+    const p=partos[q];
+    if(!ev.length){det.innerHTML=`<div style="padding:.6rem 0;color:var(--text-muted)">${/^\d+$/.test(q)?`La becerra <b>${q}</b> no tiene tratamientos registrados.`:''}</div>`;}
+    else{
+      const diasT=ev.reduce((a,e)=>a+Math.max(0,dias(e.fecha_inicio,e.fecha_alta)),0);
+      const enf={}; ev.forEach(e=>{const n=protos[e.protocolo_id]||'—'; enf[n]=(enf[n]||0)+1;});
+      det.innerHTML=`<div style="border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;margin-bottom:1rem">
+        <div style="font-weight:700;font-size:1.05rem">🐄 ${q} <span style="font-weight:400;font-size:.85rem;color:var(--text-muted)">${p?`${p.raza||''} · nació ${fmtFecha(p.fecha_parto)} · ${dias(p.fecha_parto)} días`:''}</span></div>
+        <div style="font-size:.85rem;margin:.3rem 0 .6rem">${estadoH(q)} · <b>${ev.length}</b> tratamiento${ev.length===1?'':'s'} · <b>${diasT}</b> días en tratamiento · ${Object.entries(enf).map(([k,v])=>`${k} ×${v}`).join(', ')}</div>
+        <div class="table-wrap"><table><thead><tr><th>#</th><th>Enfermedad</th><th>Prot.</th><th>Inicio</th><th>Edad</th><th>Alta</th><th>Días</th><th>Resultado</th><th>Comentario</th></tr></thead><tbody>
+        ${ev.map((e,i)=>{const muerte=esMuerteClin(e);
+          return `<tr><td class="mono">${i+1}</td><td>${protos[e.protocolo_id]||'—'}</td><td class="mono">P${e.protocolo_num||1}</td>
+          <td class="mono">${fmtFecha(e.fecha_inicio)}</td><td class="mono">${p?dias(p.fecha_parto,e.fecha_inicio)+'d':'—'}</td>
+          <td class="mono">${e.fecha_alta?fmtFecha(e.fecha_alta):'—'}</td><td class="mono">${dias(e.fecha_inicio,e.fecha_alta)}d</td>
+          <td>${muerte?'<span style="color:#c62828;font-weight:700">💀 Murió</span>':e.fecha_alta?'<span style="color:#2d6a4f">✅ Alta</span>':'<span style="color:#e65100">⏳ En tratamiento</span>'}</td>
+          <td style="font-size:.8rem">${escHtmlM(e.comentario||'')||'—'}</td></tr>`;}).join('')}
+        </tbody></table></div></div>`;
+    }
+  } else det.innerHTML='';
+
+  // Ranking
+  const porH={};
+  evts.forEach(e=>{
+    if(desde&&e.fecha_inicio<desde) return;
+    const h=String(e.hembra);
+    if(soloVivas&&window._clinSalidasSet.has(h)) return;
+    const r=porH[h]=porH[h]||{h,n:0,dias:0,enf:{},ult:'',activo:false};
+    r.n++; r.dias+=Math.max(0,dias(e.fecha_inicio,e.fecha_alta));
+    const nm=protos[e.protocolo_id]||'—'; r.enf[nm]=(r.enf[nm]||0)+1;
+    if(e.fecha_inicio>r.ult) r.ult=e.fecha_inicio;
+    if(!e.fecha_alta) r.activo=true;
+  });
+  const lista=Object.values(porH).filter(r=>r.n>=2).sort((a,b)=>b.n-a.n||b.dias-a.dias||parseInt(a.h)-parseInt(b.h));
+  const total=Object.keys(porH).length;
+  rk.innerHTML=`<div style="font-weight:600;margin:.4rem 0">🔁 Becerras con más tratamientos <span style="font-weight:400;font-size:.82rem;color:var(--text-muted)">(2 o más · ${lista.length} de ${total} tratadas${desde?' en el periodo':''})</span></div>`+
+    (lista.length?`<div class="table-wrap" style="max-height:420px;overflow:auto"><table><thead><tr><th>Arete</th><th>Tratamientos</th><th>Días en trat.</th><th>Enfermedades</th><th>Último inicio</th><th>Estado</th><th></th></tr></thead><tbody>
+      ${lista.slice(0,100).map(r=>`<tr><td class="mono" style="font-weight:600">${r.h}</td>
+        <td class="mono ${r.n>=4?'gdp-bad':r.n>=3?'gdp-warn':''}" style="font-weight:700">${r.n}</td><td class="mono">${r.dias}d</td>
+        <td style="font-size:.8rem">${Object.entries(r.enf).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`${k} ×${v}`).join(', ')}</td>
+        <td class="mono">${fmtFecha(r.ult)}</td><td style="font-size:.8rem">${r.activo?'<span style="color:#e65100">⏳ En tratamiento</span>':estadoH(r.h)}</td>
+        <td><button class="btn btn-secondary btn-sm" onclick="verHistorialClin('${r.h}')">Ver</button></td></tr>`).join('')}
+      </tbody></table></div>`:'<p style="color:var(--text-muted);font-size:.85rem">Ninguna becerra con 2 o más tratamientos.</p>');
+}
+function verHistorialClin(h){
+  const i=document.getElementById('clin-hist-buscar'); i.value=h; renderClinHistorial();
+  document.getElementById('clin-hist-detalle').scrollIntoView({behavior:'smooth',block:'start'});
 }
 
 // ---- RENDER VACUNAS ----
@@ -5395,7 +5478,7 @@ async function muerteEnTratamiento(id){
   const ex=await sbFetch(`salidas_crianza?hembra=eq.${encodeURIComponent(reg.hembra)}&select=hembra`);
   const r2=Array.isArray(ex)&&ex.length?await sbFetch(`salidas_crianza?hembra=eq.${encodeURIComponent(reg.hembra)}`,'PATCH',reg):await sbFetch('salidas_crianza','POST',reg);
   if(!r2.ok) alert('El tratamiento se cerró, pero no se pudo registrar la salida:\n'+(await r2.text()).slice(0,150));
-  window._salidas=null; window._salidasDes=null;
+  window._salidas=null; window._salidasDes=null; window._clinSalidasSet=null;
   await loadClinActivas();
 }
 
