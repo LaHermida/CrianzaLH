@@ -1740,16 +1740,21 @@ function renderDashTomas(fd){
     </div>`;
 
   // Partero refractometría table
-  const parteroMap={};
+  // Agrupa nombres escritos distinto (mayúsculas, acentos, espacios, puntos) y muestra la forma más usada
+  const parteroMap={}, formas={};
   dataA.forEach(r=>{
     if(!r.c1_calostrero||r.o1_refrac==null) return;
-    if(!parteroMap[r.c1_calostrero]) parteroMap[r.c1_calostrero]=[];
-    parteroMap[r.c1_calostrero].push(r.o1_refrac);
+    const k=normNombre(r.c1_calostrero); if(!k) return;
+    (parteroMap[k]=parteroMap[k]||[]).push(r.o1_refrac);
+    const f=formas[k]=formas[k]||{}; const t=String(r.c1_calostrero).trim(); f[t]=(f[t]||0)+1;
   });
-  const parteroRows=Object.entries(parteroMap).sort((a,b)=>b[1].length-a[1].length);
+  const nomDe=k=>Object.entries(formas[k]).sort((a,b)=>b[1]-a[1])[0][0];
+  const parteroRows=Object.entries(parteroMap).map(([k,v])=>[nomDe(k),v]).sort((a,b)=>b[1].length-a[1].length);
   const parteroHtml=parteroRows.length?`
     <div class="dash-section" style="margin-top:1rem">
-      <div class="dash-section-title">Refractometría por Calostrero (1ª Toma)</div>
+      <div class="dash-section-title" style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap">Refractometría por Calostrero (1ª Toma)
+        <button class="btn btn-secondary btn-sm" onclick="abrirUnificarNombres()">🔗 Unificar nombres</button></div>
+      <div id="unificar-panel"></div>
       <div class="table-wrap" style="max-width:600px">
         <table>
           <thead><tr>
@@ -1865,6 +1870,63 @@ function renderDashOrdenas(fd){
   monthOrdChart('ch-po-lts2','o2_lts','rgba(198,40,40,.7)',fd.aLabel,dataB,fd.bLabel);
   monthOrdChart('ch-po-cal1','o1_calidad','rgba(199,120,0,.5)',fd.aLabel,dataB,fd.bLabel);
   monthOrdChart('ch-po-cal2','o2_calidad','rgba(198,40,40,.5)',fd.aLabel,dataB,fd.bLabel);
+}
+
+// ---- Nombres de personas (calostrero / partero) escritos distinto ----
+function normNombre(t){return String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[.\-_,]/g,' ').replace(/\s+/g,' ').trim();}
+function levNom(a,b){const m=a.length,n=b.length; if(Math.abs(m-n)>2) return 9; const d=Array.from({length:m+1},(_,i)=>[i]);
+  for(let j=1;j<=n;j++) d[0][j]=j; for(let i=1;i<=m;i++) for(let j=1;j<=n;j++) d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1)); return d[m][n];}
+const CAMPOS_NOMBRE=['c1_calostrero','c2_calostrero','partero'];
+async function abrirUnificarNombres(){
+  const el=document.getElementById('unificar-panel');
+  if(el.innerHTML){el.innerHTML='';return;}
+  el.innerHTML='<p style="font-size:.85rem;color:var(--text-muted)">Cargando nombres...</p>';
+  const rows=await sbFetchAll('partos_crianza?select=id,c1_calostrero,c2_calostrero,partero&order=id.asc');
+  const cnt={}; rows.forEach(r=>CAMPOS_NOMBRE.forEach(c=>{const t=r[c]!=null?String(r[c]).trim():''; if(t) cnt[t]=(cnt[t]||0)+1;}));
+  window._nombresCnt=cnt;
+  // Grupos sugeridos: misma forma normalizada, o muy parecidos (1–2 letras de diferencia / uno empieza con el otro)
+  const nombres=Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a]);
+  const grupo={}; const grupos=[];
+  nombres.forEach(n=>{
+    if(grupo[n]!=null) return;
+    const g=[n]; grupo[n]=grupos.length; const kn=normNombre(n);
+    nombres.forEach(m=>{ if(grupo[m]!=null) return; const km=normNombre(m);
+      const parecido=km===kn||(kn.length>=4&&km.length>=4&&(levNom(kn,km)<=(Math.min(kn.length,km.length)>=6?2:1)||kn.startsWith(km+' ')||km.startsWith(kn+' ')));
+      if(parecido){g.push(m); grupo[m]=grupos.length;} });
+    grupos.push(g);
+  });
+  const sug=grupos.filter(g=>g.length>1), solos=grupos.filter(g=>g.length===1).map(g=>g[0]);
+  const opt=n=>`<label style="display:inline-flex;align-items:center;gap:.25rem;margin:.15rem .5rem .15rem 0;font-size:.85rem"><input type="checkbox" class="un-chk" value="${escHtmlM(n)}"/> ${escHtmlM(n)} <small style="color:var(--text-muted)">(${cnt[n]})</small></label>`;
+  el.innerHTML=`<div style="border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;margin:.5rem 0 1rem;font-weight:400">
+    <div style="font-size:.82rem;color:var(--text-muted);margin-bottom:.5rem">Marca las formas que son la misma persona, escribe cómo debe quedar y dale Unificar. Se corrige en todos los partos (calostrero 1ª y 2ª toma y partero).</div>
+    ${sug.length?`<div style="font-weight:600;font-size:.85rem;margin:.3rem 0">💡 Posibles iguales</div>`+sug.map((g,i)=>`<div style="border-bottom:1px dashed var(--border);padding:.3rem 0">${g.map(opt).join('')}
+       <button class="btn btn-secondary btn-sm" onclick="document.querySelectorAll('.un-chk').forEach(c=>c.checked=false);${JSON.stringify(g).replace(/"/g,'&quot;')}.forEach(n=>{const c=[...document.querySelectorAll('.un-chk')].find(x=>x.value===n);if(c)c.checked=true;});document.getElementById('un-dest').value=${JSON.stringify(g[0]).replace(/"/g,'&quot;')}">Seleccionar grupo</button></div>`).join(''):''}
+    <details style="margin-top:.5rem"><summary style="cursor:pointer;font-size:.85rem;font-weight:600">Todos los demás nombres (${solos.length})</summary><div style="margin-top:.3rem">${solos.sort((a,b)=>a.localeCompare(b)).map(opt).join('')}</div></details>
+    <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-top:.7rem">
+      <span style="font-size:.85rem">Dejar como:</span><input type="text" id="un-dest" placeholder="Nombre correcto" style="padding:.35rem .6rem;border-radius:6px;border:1px solid var(--border);min-width:160px"/>
+      <button class="btn btn-primary btn-sm" onclick="unificarNombres()">🔗 Unificar</button><span id="un-info" style="font-size:.82rem;color:var(--text-muted)"></span>
+    </div></div>`;
+}
+async function unificarNombres(){
+  const sel=[...document.querySelectorAll('.un-chk:checked')].map(c=>c.value);
+  const dest=document.getElementById('un-dest').value.trim(), info=document.getElementById('un-info');
+  if(!dest){info.textContent='⚠️ Escribe cómo debe quedar el nombre.';return;}
+  const cambiar=sel.filter(n=>n!==dest);
+  if(!cambiar.length){info.textContent='⚠️ Marca al menos un nombre distinto al correcto.';return;}
+  const total=cambiar.reduce((a,n)=>a+(window._nombresCnt[n]||0),0);
+  if(!confirm(`Cambiar ${cambiar.map(n=>'"'+n+'"').join(', ')} → "${dest}"\n\n${total} registros en partos.\n\n¿Continuar?`)) return;
+  if(!await checkPass()){alert('Contraseña incorrecta');return;}
+  info.textContent='Guardando...'; let n=0; const err=[];
+  for(const c of CAMPOS_NOMBRE){
+    for(const nom of cambiar){
+      const res=await fetch(`${SUPABASE_URL}/rest/v1/partos_crianza?${c}=eq.${encodeURIComponent(nom)}&select=id`,{method:'PATCH',
+        headers:{'apikey':SUPABASE_KEY,'Authorization':`Bearer ${SUPABASE_KEY}`,'Content-Type':'application/json','Prefer':'return=representation'},body:JSON.stringify({[c]:dest})});
+      if(res.ok) n+=(await res.json()).length; else err.push(`${c}/${nom}: `+(await res.text()).slice(0,80));
+    }
+  }
+  info.textContent=`✅ ${n} registros corregidos`+(err.length?` · ❌ ${err.length} errores`:'');
+  document.getElementById('unificar-panel').innerHTML='';
+  await loadPartos(); renderDashboard();
 }
 
 // Balance mensual: litros ordeñados (1ª + 2ª ordeña) vs litros dados (1ª + 2ª toma).
