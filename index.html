@@ -1873,7 +1873,9 @@ function renderDashOrdenas(fd){
 }
 
 // ---- Nombres de personas (calostrero / partero) escritos distinto ----
-function normNombre(t){return String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[.\-_,]/g,' ').replace(/\s+/g,' ').trim();}
+// Apodos que son la misma persona (forma normalizada → misma clave)
+const ALIAS_NOMBRES={'tono':'tony','toni':'tony'};
+function normNombre(t){const k=String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[.\-_,]/g,' ').replace(/\s+/g,' ').trim(); return ALIAS_NOMBRES[k]||k;}
 function levNom(a,b){const m=a.length,n=b.length; if(Math.abs(m-n)>2) return 9; const d=Array.from({length:m+1},(_,i)=>[i]);
   for(let j=1;j<=n;j++) d[0][j]=j; for(let i=1;i<=m;i++) for(let j=1;j<=n;j++) d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1)); return d[m][n];}
 const CAMPOS_NOMBRE=['c1_calostrero','c2_calostrero','partero'];
