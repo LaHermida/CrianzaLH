@@ -1947,7 +1947,7 @@ async function marcarBolsasDesdeExcel(event){
     else if(m.madre_vaquilla) filtro=`madre_vaquilla=eq.${encodeURIComponent(m.madre_vaquilla)}&sexo=eq.${m.sexo}`;
     else return;
     marcas.push({filtro,fecha:m.fecha_parto,c1:!!m.c1_bolsa,c2:!!m.c2_bolsa});});
-  if(!marcas.length){alert('No encontré tomas con calidad "BOLSA" en el archivo.');return;}
+  if(!marcas.length){alert('No encontré tomas con calidad "BOLSA" o "SUST" en el archivo.');return;}
   if(!confirm(`Encontré ${marcas.length} parto(s) con toma de BOLSA.\n\n¿Marcarlos en la app?`)) return;
   let ok=0, no=0, err='';
   for(const x of marcas){
@@ -2001,7 +2001,7 @@ function renderBalanceCalostro(data, etiqueta){
     `<div id="cal-revision"></div><div class="table-wrap" style="margin-bottom:.4rem"><table><thead><tr><th>Mes</th><th>Partos</th><th>L ordeñados<br><small>1ª + 2ª ordeña</small></th><th>L dados<br><small>1ª + 2ª toma (de vaca)</small></th><th>L bolsa<br><small>no cuenta en dados</small></th><th>Diferencia<br><small>ordeñado − dado</small></th><th>% dado<br><small>de lo ordeñado</small></th><th>Ordeñado por vaca<br><small>con dato</small></th><th>Dado por becerra<br><small>con dato</small></th></tr></thead><tbody>`+
     ms.map(m=>{const [y,mm]=m.k.split('-'); return fila(`${mesesN[parseInt(mm)-1]} ${y} <button class="btn btn-secondary btn-sm" style="padding:0 .35rem;font-size:.72rem" title="Revisar registros del mes" onclick="revisarCalostroMes('${m.k}')">🔍</button>`,m,false);}).join('')+
     fila('Total periodo',tot,true)+
-    `</tbody></table></div><p style="font-size:.76rem;color:var(--text-muted);margin-bottom:1rem">Diferencia positiva = sobró calostro (banco / desperdicio). Negativa = se dio más de lo ordeñado (salió del banco). Las tomas con calidad "BOLSA" no cuentan como dadas; van en "L bolsa" (entre paréntesis, cuántas becerras).
+    `</tbody></table></div><p style="font-size:.76rem;color:var(--text-muted);margin-bottom:1rem">Diferencia positiva = sobró calostro (banco / desperdicio). Negativa = se dio más de lo ordeñado (salió del banco). Las tomas con calidad "BOLSA" o "SUST" (sustituto) no cuentan como dadas; van en "L bolsa" (entre paréntesis, cuántas becerras).
     <button class="btn btn-secondary btn-sm" style="margin-left:.4rem" onclick="document.getElementById('bolsaFile').click()">📥 Marcar bolsas desde Excel de partos</button><input type="file" id="bolsaFile" accept=".xlsx,.xls,.csv" class="hidden" onchange="marcarBolsasDesdeExcel(event)"/> % dado: verde 95–105%, naranja 85–115%, rojo fuera de eso. No incluye becerras compradas.</p>`;
 }
 
@@ -4377,13 +4377,13 @@ function mapPartoRowFromExcel(row, isTwinSecond=false){
     c1_hora:        excelTimeToHHMM(g(13)),
     c1_lts:         toFloat(g(14)),
     c1_calidad:     toFloat(g(15)),
-    ...(/bolsa/i.test(String(g(15)??''))?{c1_bolsa:true}:{}),
+    ...(/bolsa|sust/i.test(String(g(15)??''))?{c1_bolsa:true}:{}),
     c1_calostrero:  toStr(g(16)),
     c1_sonda:       toStr(g(17)),
     c2_hora:        excelTimeToHHMM(g(18)),
     c2_lts:         toFloat(g(19)),
     c2_calidad:     toFloat(g(20)),
-    ...(/bolsa/i.test(String(g(20)??''))?{c2_bolsa:true}:{}),
+    ...(/bolsa|sust/i.test(String(g(20)??''))?{c2_bolsa:true}:{}),
     c2_calostrero:  toStr(g(21)),
     c2_sonda:       toStr(g(22)),
     o1_refrac:      toFloat(g(23)),
