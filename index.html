@@ -1996,12 +1996,50 @@ function renderBalanceCalostro(data, etiqueta){
       <td class="mono ${pctCls(p)}">${p!=null?p+'%':'—'}</td>
       <td class="mono">${m.conOrd?(m.ord/m.conOrd).toFixed(1)+' L':'—'}</td>
       <td class="mono">${m.conToma?(m.dado/m.conToma).toFixed(1)+' L':'—'}</td></tr>`;};
+  window._balCalData=data;
   el.innerHTML=(etiqueta?`<p style="font-size:.78rem;color:var(--text-muted)">${etiqueta}</p>`:'')+
-    `<div class="table-wrap" style="margin-bottom:.4rem"><table><thead><tr><th>Mes</th><th>Partos</th><th>L ordeñados<br><small>1ª + 2ª ordeña</small></th><th>L dados<br><small>1ª + 2ª toma (de vaca)</small></th><th>L bolsa<br><small>no cuenta en dados</small></th><th>Diferencia<br><small>ordeñado − dado</small></th><th>% dado<br><small>de lo ordeñado</small></th><th>Ordeñado por vaca<br><small>con dato</small></th><th>Dado por becerra<br><small>con dato</small></th></tr></thead><tbody>`+
-    ms.map(m=>{const [y,mm]=m.k.split('-'); return fila(`${mesesN[parseInt(mm)-1]} ${y}`,m,false);}).join('')+
+    `<div id="cal-revision"></div><div class="table-wrap" style="margin-bottom:.4rem"><table><thead><tr><th>Mes</th><th>Partos</th><th>L ordeñados<br><small>1ª + 2ª ordeña</small></th><th>L dados<br><small>1ª + 2ª toma (de vaca)</small></th><th>L bolsa<br><small>no cuenta en dados</small></th><th>Diferencia<br><small>ordeñado − dado</small></th><th>% dado<br><small>de lo ordeñado</small></th><th>Ordeñado por vaca<br><small>con dato</small></th><th>Dado por becerra<br><small>con dato</small></th></tr></thead><tbody>`+
+    ms.map(m=>{const [y,mm]=m.k.split('-'); return fila(`${mesesN[parseInt(mm)-1]} ${y} <button class="btn btn-secondary btn-sm" style="padding:0 .35rem;font-size:.72rem" title="Revisar registros del mes" onclick="revisarCalostroMes('${m.k}')">🔍</button>`,m,false);}).join('')+
     fila('Total periodo',tot,true)+
     `</tbody></table></div><p style="font-size:.76rem;color:var(--text-muted);margin-bottom:1rem">Diferencia positiva = sobró calostro (banco / desperdicio). Negativa = se dio más de lo ordeñado (salió del banco). Las tomas con calidad "BOLSA" no cuentan como dadas; van en "L bolsa" (entre paréntesis, cuántas becerras).
     <button class="btn btn-secondary btn-sm" style="margin-left:.4rem" onclick="document.getElementById('bolsaFile').click()">📥 Marcar bolsas desde Excel de partos</button><input type="file" id="bolsaFile" accept=".xlsx,.xls,.csv" class="hidden" onchange="marcarBolsasDesdeExcel(event)"/> % dado: verde 95–105%, naranja 85–115%, rojo fuera de eso. No incluye becerras compradas.</p>`;
+}
+
+// Revisión de un mes: duplicados, tomas con litros fuera de lo normal y bolsas sin marcar
+function revisarCalostroMes(k){
+  const box=document.getElementById('cal-revision');
+  if(box.dataset.k===k&&box.innerHTML){box.innerHTML='';box.dataset.k='';return;}
+  box.dataset.k=k;
+  const n=v=>{const x=parseFloat(v); return isNaN(x)?0:x;};
+  const d=(window._balCalData||[]).filter(r=>r.fecha_parto&&r.fecha_parto.slice(0,7)===k);
+  // Duplicados: mismo arete (o misma madre+sexo si no hay arete) y misma fecha
+  const clave=r=>(/^\d+$/.test(String(r.hembra||''))?'H'+r.hembra:'M'+(r.madre_vaca||r.madre_vaquilla||'?')+'|'+r.sexo)+'|'+r.fecha_parto;
+  const cnt={}; d.forEach(r=>{const c=clave(r); cnt[c]=(cnt[c]||0)+1;});
+  const dups=d.filter(r=>cnt[clave(r)]>1);
+  const MAXT=5; // L por toma por arriba de esto se marca
+  const altos=d.filter(r=>n(r.c1_lts)>MAXT||n(r.c2_lts)>MAXT);
+  const sinCal=d.filter(r=>(n(r.c1_lts)>0&&r.c1_calidad==null&&!r.c1_bolsa)||(n(r.c2_lts)>0&&r.c2_calidad==null&&!r.c2_bolsa));
+  const ident=r=>/^\d+$/.test(String(r.hembra||''))?r.hembra:`${r.sexo==='M'?'Macho':r.hembra||'—'} (madre ${r.madre_vaca||r.madre_vaquilla||'?'})`;
+  const ordn=a=>a.slice().sort((x,y)=>(parseInt(x.hembra)||1e9)-(parseInt(y.hembra)||1e9)||String(x.madre_vaca||x.madre_vaquilla).localeCompare(String(y.madre_vaca||y.madre_vaquilla)));
+  const tabla=(lista)=>`<div class="table-wrap" style="max-height:260px;overflow:auto"><table><thead><tr><th>Becerra</th><th>Fecha</th><th>1ª toma</th><th>Cal.</th><th>2ª toma</th><th>Cal.</th><th>Ordeña 1+2</th></tr></thead><tbody>
+    ${ordn(lista).map(r=>`<tr><td class="mono">${ident(r)}</td><td class="mono">${fmtFecha(r.fecha_parto)}</td>
+      <td class="mono ${n(r.c1_lts)>MAXT?'gdp-bad':''}">${r.c1_lts??'—'}</td><td class="mono">${r.c1_bolsa?'BOLSA':r.c1_calidad??'—'}</td>
+      <td class="mono ${n(r.c2_lts)>MAXT?'gdp-bad':''}">${r.c2_lts??'—'}</td><td class="mono">${r.c2_bolsa?'BOLSA':r.c2_calidad??'—'}</td>
+      <td class="mono">${(n(r.o1_lts)+n(r.o2_lts))||'—'}</td></tr>`).join('')}</tbody></table></div>`;
+  const mesesN=['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
+  const [y,mm]=k.split('-');
+  const litrosDup=dups.reduce((a,r)=>a+n(r.c1_lts)+n(r.c2_lts),0)-Object.keys(cnt).filter(c=>cnt[c]>1).reduce((a,c)=>{const r=d.find(x=>clave(x)===c);return a+n(r.c1_lts)+n(r.c2_lts);},0);
+  box.innerHTML=`<div style="border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;margin-bottom:.8rem">
+    <div style="display:flex;justify-content:space-between;align-items:center"><b>🔍 Revisión ${mesesN[parseInt(mm)-1]} ${y} · ${d.length} partos</b><button class="btn btn-secondary btn-sm" onclick="revisarCalostroMes('${k}')">✕</button></div>
+    <div style="font-size:.85rem;margin:.5rem 0">
+      ${dups.length?`<div>🔁 <b style="color:#c62828">${dups.length} registros duplicados</b> (mismo animal y fecha, probablemente se importó dos veces) · inflan ~${Math.round(litrosDup)} L de tomas</div>`:'<div>✅ Sin duplicados</div>'}
+      ${altos.length?`<div>⚠️ <b style="color:#e65100">${altos.length} becerras con una toma de más de ${MAXT} L</b> (¿error de captura?)</div>`:`<div>✅ Ninguna toma arriba de ${MAXT} L</div>`}
+      ${sinCal.length?`<div>❓ <b>${sinCal.length} tomas con litros pero sin calidad</b>: podrían ser BOLSA que no se marcó</div>`:''}
+    </div>
+    ${dups.length?`<div style="font-weight:600;font-size:.85rem;margin-top:.4rem">Duplicados</div>${tabla(dups)}<div style="font-size:.78rem;color:var(--text-muted);margin:.2rem 0 .5rem">Bórralos desde Registro Partos dejando uno de cada uno.</div>`:''}
+    ${altos.length?`<div style="font-weight:600;font-size:.85rem;margin-top:.4rem">Tomas arriba de ${MAXT} L</div>${tabla(altos)}`:''}
+    ${sinCal.length?`<div style="font-weight:600;font-size:.85rem;margin-top:.4rem">Con litros y sin calidad</div>${tabla(sinCal)}`:''}
+  </div>`;
 }
 
 // ==================== STATS MINI (REG TAB) ====================
