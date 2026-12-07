@@ -1128,7 +1128,7 @@
         <div class="form-grid">
           <div class="form-group"><label>Hora</label><input type="time" id="f_c1_hora"/></div>
           <div class="form-group"><label>Litros</label><input type="number" id="f_c1_lts" step="0.1"/></div>
-          <div class="form-group"><label>Calidad</label><input type="number" id="f_c1_calidad"/></div>
+          <div class="form-group"><label>Calidad</label><input type="number" id="f_c1_calidad"/><label style="font-size:.78rem;display:flex;gap:.3rem;align-items:center;margin-top:.2rem"><input type="checkbox" id="f_c1_bolsa"/> Bolsa (no es de vaca)</label></div>
           <div class="form-group"><label>Calostrero</label><input type="text" id="f_c1_calostrero"/></div>
           <div class="form-group"><label>Sonda</label><select id="f_c1_sonda"><option value="">—</option><option>Si</option><option>No</option></select></div>
         </div>
@@ -1138,7 +1138,7 @@
         <div class="form-grid">
           <div class="form-group"><label>Hora</label><input type="time" id="f_c2_hora"/></div>
           <div class="form-group"><label>Litros</label><input type="number" id="f_c2_lts" step="0.1"/></div>
-          <div class="form-group"><label>Calidad</label><input type="number" id="f_c2_calidad"/></div>
+          <div class="form-group"><label>Calidad</label><input type="number" id="f_c2_calidad"/><label style="font-size:.78rem;display:flex;gap:.3rem;align-items:center;margin-top:.2rem"><input type="checkbox" id="f_c2_bolsa"/> Bolsa (no es de vaca)</label></div>
           <div class="form-group"><label>Calostrero</label><input type="text" id="f_c2_calostrero"/></div>
           <div class="form-group"><label>Sonda</label><select id="f_c2_sonda"><option value="">—</option><option>Si</option><option>No</option></select></div>
         </div>
@@ -1932,6 +1932,37 @@ async function unificarNombres(){
   await loadPartos(); renderDashboard();
 }
 
+// Recupera las tomas "BOLSA" de partos ya importados: lee el Excel de partos y marca c1_bolsa / c2_bolsa por hembra + fecha
+async function marcarBolsasDesdeExcel(event){
+  const file=event.target.files[0]; if(!file) return; event.target.value='';
+  if(!await checkPass()){alert('Contraseña incorrecta');return;}
+  const rows=await readFile(file);
+  const marcas=[];
+  rows.forEach(r=>{let m=null; try{m=mapPartoRowFromExcel(r);}catch(e){} if(!m||!m.fecha_parto) return;
+    if(!(m.c1_bolsa||m.c2_bolsa)) return;
+    // Hembra con arete: se busca por arete; machos/MTA: por madre + sexo
+    let filtro;
+    if(m.hembra&&/^\d+$/.test(m.hembra)) filtro=`hembra=eq.${encodeURIComponent(m.hembra)}`;
+    else if(m.madre_vaca) filtro=`madre_vaca=eq.${encodeURIComponent(m.madre_vaca)}&sexo=eq.${m.sexo}`;
+    else if(m.madre_vaquilla) filtro=`madre_vaquilla=eq.${encodeURIComponent(m.madre_vaquilla)}&sexo=eq.${m.sexo}`;
+    else return;
+    marcas.push({filtro,fecha:m.fecha_parto,c1:!!m.c1_bolsa,c2:!!m.c2_bolsa});});
+  if(!marcas.length){alert('No encontré tomas con calidad "BOLSA" en el archivo.');return;}
+  if(!confirm(`Encontré ${marcas.length} parto(s) con toma de BOLSA.\n\n¿Marcarlos en la app?`)) return;
+  let ok=0, no=0, err='';
+  for(const x of marcas){
+    const body={}; if(x.c1) body.c1_bolsa=true; if(x.c2) body.c2_bolsa=true;
+    const res=await fetch(`${SUPABASE_URL}/rest/v1/partos_crianza?${x.filtro}&fecha_parto=eq.${x.fecha}&select=id`,{method:'PATCH',
+      headers:{'apikey':SUPABASE_KEY,'Authorization':`Bearer ${SUPABASE_KEY}`,'Content-Type':'application/json','Prefer':'return=representation'},body:JSON.stringify(body)});
+    if(!res.ok){err=await res.text(); break;}
+    (await res.json()).length?ok++:no++;
+  }
+  if(err){alert(/bolsa/i.test(err)?FALTA_BOLSA_MSG:'Error: '+err.slice(0,200));return;}
+  alert(`✅ ${ok} partos marcados con bolsa`+(no?`\n⚠️ ${no} no se encontraron en la app (arete o madre + fecha)`:''));
+  await loadPartos(); renderDashboard();
+}
+const FALTA_BOLSA_MSG='⚠️ Falta la columna de bolsa en Supabase.\n\nEn Supabase → SQL Editor corre una sola vez:\n\nalter table partos_crianza add column if not exists c1_bolsa boolean, add column if not exists c2_bolsa boolean;';
+
 // Balance mensual: litros ordeñados (1ª + 2ª ordeña) vs litros dados (1ª + 2ª toma).
 // En gemelas la ordeña va solo en el primer registro, así que no se duplica.
 function renderBalanceCalostro(data, etiqueta){
@@ -1944,29 +1975,33 @@ function renderBalanceCalostro(data, etiqueta){
     const k=r.fecha_parto.slice(0,7);
     const m=byM[k]=byM[k]||{k,partos:0,ord:0,dado:0,conOrd:0,conToma:0};
     m.partos++;
-    const o=n(r.o1_lts)+n(r.o2_lts), t=n(r.c1_lts)+n(r.c2_lts);
-    m.ord+=o; m.dado+=t;
+    // Tomas con calostro de BOLSA no cuentan como dado (no viene de vaca); se muestran aparte
+    const t1b=r.c1_bolsa?n(r.c1_lts):0, t2b=r.c2_bolsa?n(r.c2_lts):0;
+    const o=n(r.o1_lts)+n(r.o2_lts), t=(r.c1_bolsa?0:n(r.c1_lts))+(r.c2_bolsa?0:n(r.c2_lts));
+    m.ord+=o; m.dado+=t; m.bolsa=(m.bolsa||0)+t1b+t2b; if(t1b+t2b>0) m.conBolsa=(m.conBolsa||0)+1;
     if(o>0) m.conOrd++;
     if(t>0) m.conToma++;
   });
   const ms=Object.values(byM).sort((a,b)=>b.k.localeCompare(a.k));
   if(!ms.length){el.innerHTML='<p style="color:var(--text-muted)">Sin datos en el periodo.</p>';return;}
-  const tot=ms.reduce((a,m)=>({partos:a.partos+m.partos,ord:a.ord+m.ord,dado:a.dado+m.dado,conOrd:a.conOrd+m.conOrd,conToma:a.conToma+m.conToma}),{partos:0,ord:0,dado:0,conOrd:0,conToma:0});
+  const tot=ms.reduce((a,m)=>({partos:a.partos+m.partos,ord:a.ord+m.ord,dado:a.dado+m.dado,conOrd:a.conOrd+m.conOrd,conToma:a.conToma+m.conToma,bolsa:a.bolsa+(m.bolsa||0),conBolsa:a.conBolsa+(m.conBolsa||0)}),{partos:0,ord:0,dado:0,conOrd:0,conToma:0,bolsa:0,conBolsa:0});
   const f0=v=>Math.round(v).toLocaleString('es-MX');
   const pct=(d,o)=>o>0?Math.round(d/o*100):null;
   const pctCls=p=>p==null?'':p>=95&&p<=105?'gdp-ok':p>=85&&p<=115?'gdp-warn':'gdp-bad';
   const fila=(lbl,m,bold)=>{const dif=m.ord-m.dado, p=pct(m.dado,m.ord);
     return `<tr${bold?' style="font-weight:700;border-top:2px solid var(--border)"':''}><td style="font-weight:600;white-space:nowrap">${lbl}</td>
       <td class="mono">${m.partos}</td><td class="mono">${f0(m.ord)} L</td><td class="mono">${f0(m.dado)} L</td>
+      <td class="mono">${m.bolsa?f0(m.bolsa)+' L <small style="color:var(--text-muted)">('+(m.conBolsa||0)+')</small>':'—'}</td>
       <td class="mono ${dif<0?'gdp-bad':''}">${dif>=0?'+':''}${f0(dif)} L</td>
       <td class="mono ${pctCls(p)}">${p!=null?p+'%':'—'}</td>
       <td class="mono">${m.conOrd?(m.ord/m.conOrd).toFixed(1)+' L':'—'}</td>
       <td class="mono">${m.conToma?(m.dado/m.conToma).toFixed(1)+' L':'—'}</td></tr>`;};
   el.innerHTML=(etiqueta?`<p style="font-size:.78rem;color:var(--text-muted)">${etiqueta}</p>`:'')+
-    `<div class="table-wrap" style="margin-bottom:.4rem"><table><thead><tr><th>Mes</th><th>Partos</th><th>L ordeñados<br><small>1ª + 2ª ordeña</small></th><th>L dados<br><small>1ª + 2ª toma</small></th><th>Diferencia<br><small>ordeñado − dado</small></th><th>% dado<br><small>de lo ordeñado</small></th><th>Ordeñado por vaca<br><small>con dato</small></th><th>Dado por becerra<br><small>con dato</small></th></tr></thead><tbody>`+
+    `<div class="table-wrap" style="margin-bottom:.4rem"><table><thead><tr><th>Mes</th><th>Partos</th><th>L ordeñados<br><small>1ª + 2ª ordeña</small></th><th>L dados<br><small>1ª + 2ª toma (de vaca)</small></th><th>L bolsa<br><small>no cuenta en dados</small></th><th>Diferencia<br><small>ordeñado − dado</small></th><th>% dado<br><small>de lo ordeñado</small></th><th>Ordeñado por vaca<br><small>con dato</small></th><th>Dado por becerra<br><small>con dato</small></th></tr></thead><tbody>`+
     ms.map(m=>{const [y,mm]=m.k.split('-'); return fila(`${mesesN[parseInt(mm)-1]} ${y}`,m,false);}).join('')+
     fila('Total periodo',tot,true)+
-    `</tbody></table></div><p style="font-size:.76rem;color:var(--text-muted);margin-bottom:1rem">Diferencia positiva = sobró calostro (banco / desperdicio). Negativa = se dio más de lo ordeñado (salió del banco). % dado: verde 95–105%, naranja 85–115%, rojo fuera de eso. No incluye becerras compradas.</p>`;
+    `</tbody></table></div><p style="font-size:.76rem;color:var(--text-muted);margin-bottom:1rem">Diferencia positiva = sobró calostro (banco / desperdicio). Negativa = se dio más de lo ordeñado (salió del banco). Las tomas con calidad "BOLSA" no cuentan como dadas; van en "L bolsa" (entre paréntesis, cuántas becerras).
+    <button class="btn btn-secondary btn-sm" style="margin-left:.4rem" onclick="document.getElementById('bolsaFile').click()">📥 Marcar bolsas desde Excel de partos</button><input type="file" id="bolsaFile" accept=".xlsx,.xls,.csv" class="hidden" onchange="marcarBolsasDesdeExcel(event)"/> % dado: verde 95–105%, naranja 85–115%, rojo fuera de eso. No incluye becerras compradas.</p>`;
 }
 
 // ==================== STATS MINI (REG TAB) ====================
@@ -2067,6 +2102,9 @@ async function editParto(id){
   document.getElementById('f_c1_hora').value=r.c1_hora||'';
   document.getElementById('f_c1_lts').value=r.c1_lts??'';
   document.getElementById('f_c1_calidad').value=r.c1_calidad??'';
+  document.getElementById('f_c1_bolsa').checked=!!r.c1_bolsa;
+  document.getElementById('f_c2_bolsa').checked=!!r.c2_bolsa;
+  window._editandoConBolsa=!!(r.c1_bolsa||r.c2_bolsa);
   document.getElementById('f_c1_calostrero').value=r.c1_calostrero||'';
   document.getElementById('f_c1_sonda').value=r.c1_sonda||'';
   document.getElementById('f_c2_hora').value=r.c2_hora||'';
@@ -2104,6 +2142,8 @@ async function saveParto(){
     c1_hora:document.getElementById('f_c1_hora').value||null,
     c1_lts:parseFloat(document.getElementById('f_c1_lts').value)||null,
     c1_calidad:parseFloat(document.getElementById('f_c1_calidad').value)||null,
+    ...(document.getElementById('f_c1_bolsa').checked||document.getElementById('f_c2_bolsa').checked||window._editandoConBolsa
+      ?{c1_bolsa:document.getElementById('f_c1_bolsa').checked,c2_bolsa:document.getElementById('f_c2_bolsa').checked}:{}),
     c1_calostrero:document.getElementById('f_c1_calostrero').value||null,
     c1_sonda:document.getElementById('f_c1_sonda').value||null,
     c2_hora:document.getElementById('f_c2_hora').value||null,
@@ -4299,11 +4339,13 @@ function mapPartoRowFromExcel(row, isTwinSecond=false){
     c1_hora:        excelTimeToHHMM(g(13)),
     c1_lts:         toFloat(g(14)),
     c1_calidad:     toFloat(g(15)),
+    ...(/bolsa/i.test(String(g(15)??''))?{c1_bolsa:true}:{}),
     c1_calostrero:  toStr(g(16)),
     c1_sonda:       toStr(g(17)),
     c2_hora:        excelTimeToHHMM(g(18)),
     c2_lts:         toFloat(g(19)),
     c2_calidad:     toFloat(g(20)),
+    ...(/bolsa/i.test(String(g(20)??''))?{c2_bolsa:true}:{}),
     c2_calostrero:  toStr(g(21)),
     c2_sonda:       toStr(g(22)),
     o1_refrac:      toFloat(g(23)),
@@ -4360,7 +4402,7 @@ async function confirmImport(){
   }
   document.getElementById('importModal').classList.remove('open');
   btn.innerHTML='Importar';btn.disabled=false;
-  if(errors>0) alert('⚠️ '+inserted+' importados, '+errors+' con error. Revisa consola (F12).');
+  if(errors>0) alert('⚠️ '+inserted+' importados, '+errors+' con error. Revisa consola (F12).'+(importQueue.some(r=>r.c1_bolsa||r.c2_bolsa)?'\n\nSi los errores son de partos con BOLSA:\n'+FALTA_BOLSA_MSG:''));
   else alert('✅ '+inserted+' registros importados correctamente.');
   if(importType==='partos'){await loadPartos();}
   else await loadPesajes();
