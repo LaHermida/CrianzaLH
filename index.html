@@ -362,9 +362,12 @@
           <span id="ultimo-parto" style="font-size:.82rem;color:var(--text-muted)"></span>
           <button class="btn btn-secondary" onclick="document.getElementById('importPartosFile').click()">📥 Importar Excel/CSV</button>
           <input type="file" id="importPartosFile" accept=".xlsx,.xls,.csv" class="hidden" onchange="importPartos(event)"/>
+          <button class="btn btn-secondary" title="Sube el Excel del mes ya revisado: corrige lo que esté distinto, agrega lo que falte y te dice qué sobra" onclick="document.getElementById('actPartosFile').click()">🔄 Actualizar mes</button>
+          <input type="file" id="actPartosFile" accept=".xlsx,.xls,.csv" class="hidden" onchange="actualizarPartosMes(event)"/>
           <button class="btn btn-primary" onclick="openModal()">+ Nuevo Parto</button>
         </div>
       </div>
+      <div id="act-partos-panel"></div>
       <div class="table-wrap">
         <table>
           <thead>
@@ -4044,6 +4047,10 @@ async function importPartos(event){
   const rows=await readFile(file);
   if(!rows.length){alert('Archivo vacío.');return;}
   importType='partos';
+  importQueue=construirColaPartos(rows);
+  showImportPreview(importQueue.length,rows.length);
+}
+function construirColaPartos(rows){
   // Detect twins: same madre + same fecha on consecutive rows
   const twinSecondIdx=new Set();
   for(let i=1;i<rows.length;i++){
@@ -4055,7 +4062,7 @@ async function importPartos(event){
       twinSecondIdx.add(i);
     }
   }
-  importQueue=[];
+  const cola=[];
   rows.forEach((row,idx)=>{
     const mapped=mapPartoRowFromExcel(row, twinSecondIdx.has(idx));
     if(!mapped||!mapped.fecha_parto) return;
@@ -4066,14 +4073,120 @@ async function importPartos(event){
         const clone={...mapped, hembra:arete};
         // Second twin: no ordeña data
         if(i>0){clone.o1_lts=null;clone.o1_calidad=null;clone.o2_lts=null;clone.o2_calidad=null;}
-        importQueue.push(clone);
+        cola.push(clone);
       });
     } else {
-      importQueue.push(mapped);
+      cola.push(mapped);
     }
   });
-  importQueue=importQueue.filter(r=>r.fecha_parto);
-  showImportPreview(importQueue.length,rows.length);
+  return cola.filter(r=>r.fecha_parto);
+}
+
+// ==================== ACTUALIZAR MES (batch de corrección) ====================
+// Compara el Excel del mes contra lo que hay en la app: corrige campos distintos, agrega los que falten,
+// y lista los que están en la app pero no en el archivo (duplicados / sobrantes) para borrarlos si quieres.
+const CAMPOS_PARTO=['fecha_parto','madre_vaca','madre_vaquilla','hembra','sexo','raza','dia_noche','dificultad','peso_nacer','dias_gestacion','dias_reto','partero','hora_parto',
+  'c1_hora','c1_lts','c1_calidad','c1_calostrero','c1_sonda','c2_hora','c2_lts','c2_calidad','c2_calostrero','c2_sonda','o1_refrac','o1_lts','o1_calidad','o2_lts','o2_calidad','c1_bolsa','c2_bolsa'];
+const NOMBRE_CAMPO={fecha_parto:'Fecha',madre_vaca:'Madre vaca',madre_vaquilla:'Madre vaquilla',hembra:'Arete',sexo:'Sexo',raza:'Raza',dia_noche:'Día/noche',dificultad:'Dificultad',
+  peso_nacer:'Peso nacer',dias_gestacion:'Días gest.',dias_reto:'Días reto',partero:'Partero',hora_parto:'Hora parto',c1_hora:'1ª toma hora',c1_lts:'1ª toma L',c1_calidad:'1ª toma cal.',
+  c1_calostrero:'1ª toma calostrero',c1_sonda:'1ª toma sonda',c2_hora:'2ª toma hora',c2_lts:'2ª toma L',c2_calidad:'2ª toma cal.',c2_calostrero:'2ª toma calostrero',c2_sonda:'2ª toma sonda',
+  o1_refrac:'Refrac.',o1_lts:'1ª ordeña L',o1_calidad:'1ª ordeña cal.',o2_lts:'2ª ordeña L',o2_calidad:'2ª ordeña cal.',c1_bolsa:'1ª toma bolsa',c2_bolsa:'2ª toma bolsa'};
+function claveParto(r){
+  const h=String(r.hembra||'').trim();
+  if(/^\d+$/.test(h)) return 'H'+h;
+  return 'M'+String(r.madre_vaca||r.madre_vaquilla||'?').trim()+'|'+(r.sexo||'')+'|'+h+'|'+r.fecha_parto;
+}
+function valIgual(a,b){
+  const vacio=v=>v===null||v===undefined||v==='';
+  if(vacio(a)&&vacio(b)) return true;
+  if(typeof a==='boolean'||typeof b==='boolean') return !!a===!!b;
+  const na=parseFloat(a), nb=parseFloat(b);
+  const esNum=v=>/^-?\d+(\.\d+)?$/.test(String(v).trim());
+  if(esNum(a)&&esNum(b)) return Math.abs(na-nb)<0.001;
+  let sa=String(a??'').trim(), sb=String(b??'').trim();
+  if(/^\d{1,2}:\d{2}/.test(sa)&&/^\d{1,2}:\d{2}/.test(sb)){sa=sa.slice(0,5).padStart(5,'0');sb=sb.slice(0,5).padStart(5,'0');}
+  return sa.toLowerCase()===sb.toLowerCase();
+}
+async function actualizarPartosMes(event){
+  const file=event.target.files[0]; if(!file) return; event.target.value='';
+  if(!await checkPass()){alert('Contraseña incorrecta');return;}
+  const panel=document.getElementById('act-partos-panel');
+  panel.innerHTML='<p style="color:var(--text-muted)">Leyendo archivo y comparando...</p>';
+  const cola=construirColaPartos(await readFile(file));
+  if(!cola.length){panel.innerHTML='';alert('No encontré partos en el archivo.');return;}
+  const fechas=cola.map(r=>r.fecha_parto).sort();
+  const desde=fechas[0], hasta=fechas[fechas.length-1];
+  const app=await sbFetchAll(`partos_crianza?fecha_parto=gte.${desde}&fecha_parto=lte.${hasta}&order=fecha_parto.asc,id.asc`);
+  const porClave={}; (app||[]).forEach(r=>{(porClave[claveParto(r)]=porClave[claveParto(r)]||[]).push(r);});
+  const usados=new Set(), cambios=[], nuevos=[];
+  cola.forEach(f=>{
+    const cands=(porClave[claveParto(f)]||[]).filter(r=>!usados.has(r.id));
+    const a=cands[0];
+    if(!a){nuevos.push(f);return;}
+    usados.add(a.id);
+    const dif={};
+    CAMPOS_PARTO.forEach(c=>{
+      if(!(c in f)) return;                       // el archivo no trae ese dato
+      const fv=f[c];
+      if(fv===null||fv===undefined||fv==='') return; // vacío en archivo: no borra lo que hay en la app
+      if(!valIgual(fv,a[c])) dif[c]={antes:a[c],despues:fv};
+    });
+    if(Object.keys(dif).length) cambios.push({id:a.id,r:a,f,dif});
+  });
+  const sobran=(app||[]).filter(r=>!usados.has(r.id)&&!esComprada(r));
+  const dups=sobran.filter(r=>(porClave[claveParto(r)]||[]).some(x=>usados.has(x.id)));
+  window._actPartos={cambios,nuevos,sobran,dups};
+  const ident=r=>/^\d+$/.test(String(r.hembra||''))?r.hembra:`${r.sexo==='M'?'Macho':r.hembra||'—'} · madre ${r.madre_vaca||r.madre_vaquilla||'?'}`;
+  const ord=(a,b)=>(parseInt(a.r?.hembra??a.hembra)||1e9)-(parseInt(b.r?.hembra??b.hembra)||1e9)||String((a.r||a).fecha_parto).localeCompare(String((b.r||b).fecha_parto));
+  const fmtV=v=>v===null||v===undefined||v===''?'<span style="color:var(--text-muted)">vacío</span>':v===true?'Sí':v===false?'No':escHtmlM(String(v));
+  const nCampos=cambios.reduce((a,c)=>a+Object.keys(c.dif).length,0);
+  panel.innerHTML=`<div style="border:2px solid #1565c0;border-radius:10px;padding:1rem;margin-bottom:1rem">
+    <div style="display:flex;justify-content:space-between;align-items:center"><b>🔄 Actualizar partos del ${fmtFecha(desde)} al ${fmtFecha(hasta)}</b><button class="btn btn-secondary btn-sm" onclick="document.getElementById('act-partos-panel').innerHTML=''">✕</button></div>
+    <div style="font-size:.9rem;margin:.5rem 0">
+      <div>📄 En el archivo: <b>${cola.length}</b> · en la app (esas fechas): <b>${(app||[]).length}</b></div>
+      <div>✏️ <b>${cambios.length}</b> partos con datos distintos (${nCampos} campos a corregir)</div>
+      <div>➕ <b>${nuevos.length}</b> partos que faltan en la app</div>
+      <div>🗑️ <b>${sobran.length}</b> en la app que no vienen en el archivo${dups.length?` (<b style="color:#c62828">${dups.length} duplicados</b>)`:''}</div>
+      <div style="font-size:.78rem;color:var(--text-muted);margin-top:.3rem">Si en el archivo un dato viene vacío, se deja lo que ya tiene la app. Las compradas (DESLAC) no se tocan.</div>
+    </div>
+    ${cambios.length?`<details open><summary style="cursor:pointer;font-weight:600">✏️ Cambios (${nCampos})</summary><div class="table-wrap" style="max-height:320px;overflow:auto;margin-top:.3rem"><table><thead><tr><th>Becerra</th><th>Fecha</th><th>Campo</th><th>En la app</th><th>En el archivo</th></tr></thead><tbody>
+      ${cambios.slice().sort(ord).flatMap(c=>Object.entries(c.dif).map(([k,v])=>`<tr><td class="mono">${ident(c.r)}</td><td class="mono">${fmtFecha(c.r.fecha_parto)}</td><td>${NOMBRE_CAMPO[k]||k}</td><td class="mono">${fmtV(v.antes)}</td><td class="mono" style="font-weight:600">${fmtV(v.despues)}</td></tr>`)).join('')}
+    </tbody></table></div></details>`:''}
+    ${nuevos.length?`<details><summary style="cursor:pointer;font-weight:600">➕ Faltan en la app (${nuevos.length})</summary><div style="font-size:.85rem;margin-top:.3rem">${nuevos.slice().sort(ord).map(r=>`<span class="mono" style="display:inline-block;margin:.1rem .4rem">${ident(r)} (${fmtFecha(r.fecha_parto)})</span>`).join('')}</div></details>`:''}
+    ${sobran.length?`<details><summary style="cursor:pointer;font-weight:600">🗑️ En la app pero no en el archivo (${sobran.length})</summary><div style="font-size:.85rem;margin-top:.3rem">${sobran.slice().sort(ord).map(r=>`<label style="display:inline-flex;gap:.25rem;align-items:center;margin:.1rem .5rem"><input type="checkbox" class="act-del" value="${r.id}" ${dups.includes(r)?'checked':''}/> <span class="mono">${ident(r)} (${fmtFecha(r.fecha_parto)})${dups.includes(r)?' <b style="color:#c62828">duplicado</b>':''}</span></label>`).join('')}</div>
+      <div style="font-size:.78rem;color:var(--text-muted)">Los duplicados vienen marcados para borrar. Marca los demás solo si de verdad no deben estar.</div></details>`:''}
+    <div style="display:flex;gap:.5rem;margin-top:.8rem;flex-wrap:wrap">
+      <button class="btn btn-primary" onclick="aplicarActualizacionPartos()" ${!cambios.length&&!nuevos.length&&!sobran.length?'disabled':''}>✅ Aplicar</button>
+      <span id="act-info" style="font-size:.85rem;color:var(--text-muted);align-self:center">${!cambios.length&&!nuevos.length&&!sobran.length?'✅ Todo coincide, no hay nada que corregir.':''}</span>
+    </div></div>`;
+}
+async function aplicarActualizacionPartos(){
+  const st=window._actPartos; if(!st) return;
+  const borrar=[...document.querySelectorAll('.act-del:checked')].map(c=>parseInt(c.value));
+  if(!confirm(`Aplicar:\n• ${st.cambios.length} partos corregidos\n• ${st.nuevos.length} partos nuevos\n• ${borrar.length} partos borrados\n\n¿Continuar?`)) return;
+  const info=document.getElementById('act-info'); info.textContent='Aplicando...';
+  let okC=0, okN=0, okB=0; const err=[];
+  const H={'apikey':SUPABASE_KEY,'Authorization':`Bearer ${SUPABASE_KEY}`,'Content-Type':'application/json','Prefer':'return=minimal'};
+  for(let i=0;i<st.cambios.length;i+=10){
+    await Promise.all(st.cambios.slice(i,i+10).map(async c=>{
+      const body={}; Object.entries(c.dif).forEach(([k,v])=>body[k]=v.despues);
+      const res=await fetch(`${SUPABASE_URL}/rest/v1/partos_crianza?id=eq.${c.id}`,{method:'PATCH',headers:H,body:JSON.stringify(body)});
+      if(res.ok) okC++; else err.push(`${c.r.hembra||c.r.madre_vaca}: `+(await res.text()).slice(0,100));
+    }));
+  }
+  if(st.nuevos.length){
+    const res=await fetch(`${SUPABASE_URL}/rest/v1/partos_crianza`,{method:'POST',headers:H,body:JSON.stringify(st.nuevos.map(r=>{const o={};CAMPOS_PARTO.forEach(k=>{if(k in r)o[k]=r[k];});['c1_bolsa','c2_bolsa'].forEach(k=>{if(!o[k])delete o[k];});return o;}))});
+    if(res.ok) okN=st.nuevos.length; else err.push('Nuevos: '+(await res.text()).slice(0,150));
+  }
+  for(const id of borrar){
+    const res=await fetch(`${SUPABASE_URL}/rest/v1/partos_crianza?id=eq.${id}`,{method:'DELETE',headers:H});
+    if(res.ok) okB++; else err.push(`Borrar ${id}: `+(await res.text()).slice(0,80));
+  }
+  window._actPartos=null;
+  document.getElementById('act-partos-panel').innerHTML=`<div style="border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;margin-bottom:1rem">
+    ✅ ${okC} corregidos · ${okN} agregados · ${okB} borrados${err.length?`<div style="color:#c62828;font-size:.82rem;margin-top:.3rem">❌ ${err.length} errores: ${escHtmlM(err.slice(0,3).join(' | '))}</div>`:''}
+    <button class="btn btn-secondary btn-sm" style="margin-left:.5rem" onclick="document.getElementById('act-partos-panel').innerHTML=''">✕</button></div>`;
+  await loadPartos();
 }
 async function importSalidas(event){
   if(!await checkPass()){alert('Contraseña incorrecta');event.target.value='';return;}
