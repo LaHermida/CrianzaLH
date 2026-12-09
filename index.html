@@ -472,6 +472,22 @@
           <tbody id="morb-mes-body"><tr><td colspan="7" class="empty">Cargando...</td></tr></tbody>
         </table>
       </div>
+      <!-- Por lote de nacimiento -->
+      <div style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin-bottom:.4rem">
+        <div class="kpi-group-label" style="margin:0">🐄 Morbilidad por lote de nacimiento (mes de nacida)</div>
+        <select id="morb-lote-anio" onchange="renderMorbLotes()" style="padding:.25rem .5rem;border-radius:6px;border:1px solid var(--border);font-size:.85rem"><option value="">Todos los años</option></select>
+        <select id="morb-lote-raza" onchange="renderMorbLotes()" style="padding:.25rem .5rem;border-radius:6px;border:1px solid var(--border);font-size:.85rem"><option value="">Todas las razas</option><option value="H">Holstein</option><option value="J">Jersey</option></select>
+      </div>
+      <div class="table-wrap" style="margin-bottom:.4rem">
+        <table>
+          <thead><tr>
+            <th>Lote</th><th>Nacidas</th><th>Enfermaron<br><small>becerras</small></th><th>% Morbilidad</th><th>Casos<br><small>tratamientos</small></th><th>Casos por<br><small>becerra enferma</small></th>
+            <th>Diarrea<br><small>becerras</small></th><th>Neumonía<br><small>becerras</small></th><th>Murieron<br><small>en tratamiento</small></th><th>% Recuperación</th>
+          </tr></thead>
+          <tbody id="morb-lote-body"><tr><td colspan="10" class="empty">Cargando...</td></tr></tbody>
+        </table>
+      </div>
+      <p style="font-size:.76rem;color:var(--text-muted);margin-bottom:1.5rem">% Morbilidad = becerras del lote que tuvieron al menos un tratamiento ÷ nacidas. Diarrea / Neumonía = % de las nacidas que tuvieron esa enfermedad. Verde ≤15%, naranja ≤30%, rojo más. Sin compradas.</p>
       <!-- Por etapa -->
       <div class="kpi-group-label">📋 Casos por Etapa</div>
       <div class="table-wrap">
@@ -6121,12 +6137,56 @@ async function loadResumenSemanal(){
 }
 
 // ==================== DASHBOARD MORBILIDAD ====================
+// Morbilidad por lote (mes de nacimiento), igual que la supervivencia por lote de Inventario
+function renderMorbLotes(){
+  const D=window._morbData; const body=document.getElementById('morb-lote-body'); if(!D||!body) return;
+  const proto={}; D.protocolos.forEach(p=>proto[p.id]=p.nombre||'');
+  const raza=document.getElementById('morb-lote-raza').value;
+  const hembras=D.partos.filter(p=>/^\d+$/.test(String(p.hembra||''))&&p.fecha_parto&&!esComprada(p)&&(!raza||p.raza===raza));
+  const lote={}; hembras.forEach(p=>lote[String(p.hembra)]=p.fecha_parto.slice(0,7));
+  const L={};
+  hembras.forEach(p=>{const k=lote[String(p.hembra)]; (L[k]=L[k]||{k,n:0,enf:new Set(),casos:0,diar:new Set(),neum:new Set(),muertes:0,altas:0}).n++;});
+  D.eventos.forEach(e=>{
+    const h=String(e.hembra), k=lote[h]; if(!k) return;
+    const x=L[k]; x.enf.add(h); x.casos++;
+    const nm=proto[e.protocolo_id]||'';
+    if(/diarr/i.test(nm)) x.diar.add(h);
+    if(/neumon|pulmon|respir/i.test(nm)) x.neum.add(h);
+    if(e.fecha_alta){ if(esMuerteClin(e)) x.muertes++; else x.altas++; }
+  });
+  const selA=document.getElementById('morb-lote-anio'), cur=selA.value;
+  const anios=[...new Set(Object.keys(L).map(k=>k.slice(0,4)))].sort().reverse();
+  selA.innerHTML='<option value="">Todos los años</option>'+anios.map(y=>`<option value="${y}"${y===cur?' selected':''}>${y}</option>`).join('');
+  const anio=anios.includes(cur)?cur:'';
+  const ks=Object.keys(L).filter(k=>!anio||k.startsWith(anio)).sort().reverse();
+  const mesesN=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+  const pc=(a,b)=>b?Math.round(a/b*100):0;
+  const cls=p=>p<=15?'gdp-ok':p<=30?'gdp-warn':'gdp-bad';
+  const tot={n:0,enf:0,casos:0,diar:0,neum:0,muertes:0,altas:0};
+  const filas=ks.map(k=>{const x=L[k], enf=x.enf.size, pm=pc(enf,x.n), [y,m]=k.split('-');
+    tot.n+=x.n; tot.enf+=enf; tot.casos+=x.casos; tot.diar+=x.diar.size; tot.neum+=x.neum.size; tot.muertes+=x.muertes; tot.altas+=x.altas;
+    const rec=(x.altas+x.muertes)?pc(x.altas,x.altas+x.muertes)+'%':'—';
+    return `<tr><td style="font-weight:600;white-space:nowrap">${mesesN[parseInt(m)-1]} ${y}</td><td class="mono">${x.n}</td><td class="mono">${enf}</td>
+      <td class="mono ${cls(pm)}" style="font-weight:700">${pm}%</td><td class="mono">${x.casos}</td><td class="mono">${enf?(x.casos/enf).toFixed(1):'—'}</td>
+      <td class="mono">${x.diar.size} <small style="color:var(--text-muted)">(${pc(x.diar.size,x.n)}%)</small></td>
+      <td class="mono">${x.neum.size} <small style="color:var(--text-muted)">(${pc(x.neum.size,x.n)}%)</small></td>
+      <td class="mono ${x.muertes?'gdp-bad':''}">${x.muertes}</td><td class="mono">${rec}</td></tr>`;});
+  const pmT=pc(tot.enf,tot.n);
+  body.innerHTML=ks.length?filas.join('')+`<tr style="font-weight:700;border-top:2px solid var(--border)"><td>Total</td><td class="mono">${tot.n}</td><td class="mono">${tot.enf}</td>
+    <td class="mono ${cls(pmT)}">${pmT}%</td><td class="mono">${tot.casos}</td><td class="mono">${tot.enf?(tot.casos/tot.enf).toFixed(1):'—'}</td>
+    <td class="mono">${tot.diar} <small>(${pc(tot.diar,tot.n)}%)</small></td><td class="mono">${tot.neum} <small>(${pc(tot.neum,tot.n)}%)</small></td>
+    <td class="mono">${tot.muertes}</td><td class="mono">${(tot.altas+tot.muertes)?pc(tot.altas,tot.altas+tot.muertes)+'%':'—'}</td></tr>`
+    :'<tr><td colspan="10" class="empty">Sin datos.</td></tr>';
+}
+
 async function loadDashMorbilidad(){
   const [eventos, protocolos, partos] = await Promise.all([
-    sbClin('clin_eventos?order=fecha_inicio.desc&limit=2000'),
+    sbClin('clin_eventos?order=fecha_inicio.desc&limit=10000'),
     sbClin('clin_protocolos?order=nombre.asc'),
-    sbFetch('partos_crianza?sexo=eq.H&order=fecha_parto.asc&limit=10000&select=hembra,fecha_parto,raza')
+    sbFetchAll('partos_crianza?sexo=eq.H&order=fecha_parto.asc,id.asc&select=hembra,fecha_parto,raza,madre_vaca,madre_vaquilla')
   ]);
+  window._morbData={eventos:eventos||[],protocolos:protocolos||[],partos:partos||[]};
+  renderMorbLotes();
 
   const hoy = new Date();
   const protoMap = {};
