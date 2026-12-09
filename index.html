@@ -4178,6 +4178,8 @@ async function actualizarPartosMes(event){
     CAMPOS_PARTO.forEach(c=>{
       if(!(c in f)) return;                       // el archivo no trae ese dato
       const fv=f[c];
+      // Raza basura de imports viejos sin columna Raza (quedó "Dia"/"Noche"): se limpia aunque el archivo no traiga raza
+      if(c==='raza'&&(fv===null||fv===undefined||fv==='')&&a.raza&&!/^(H|J|A|HJ|JH)$/i.test(String(a.raza).trim())){dif[c]={antes:a.raza,despues:null};return;}
       if(fv===null||fv===undefined||fv==='') return; // vacío en archivo: no borra lo que hay en la app
       if(!valIgual(fv,a[c])) dif[c]={antes:a[c],despues:fv};
     });
