@@ -2034,7 +2034,9 @@ function revisarCalostroMes(k){
   // Duplicados: mismo arete (o misma madre+sexo si no hay arete) y misma fecha
   const clave=r=>(/^\d+$/.test(String(r.hembra||''))?'H'+r.hembra:'M'+(r.madre_vaca||r.madre_vaquilla||'?')+'|'+r.sexo)+'|'+r.fecha_parto;
   const cnt={}; d.forEach(r=>{const c=clave(r); cnt[c]=(cnt[c]||0)+1;});
-  const dups=d.filter(r=>cnt[clave(r)]>1);
+  // Gemelos: 2 registros misma madre/fecha donde uno no trae ordeña (la ordeña va solo en el primero) → no son duplicados
+  const esGemelo=c=>{const g=d.filter(r=>clave(r)===c); return g.length===2&&g.some(r=>!(n(r.o1_lts)+n(r.o2_lts)));};
+  const dups=d.filter(r=>cnt[clave(r)]>1&&!esGemelo(clave(r)));
   const MAXT=5; // L por toma por arriba de esto se marca
   const altos=d.filter(r=>n(r.c1_lts)>MAXT||n(r.c2_lts)>MAXT);
   const sinCal=d.filter(r=>(n(r.c1_lts)>0&&r.c1_calidad==null&&!r.c1_bolsa)||(n(r.c2_lts)>0&&r.c2_calidad==null&&!r.c2_bolsa));
