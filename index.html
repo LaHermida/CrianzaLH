@@ -223,6 +223,7 @@
     <button onclick="showTab('dash-gdp',this)">📈 Dashboard GDP</button>
     <button onclick="showTab('dash-morbilidad',this)">🏥 Morbilidad</button>
     <button onclick="showTab('dash-leche',this)">🥛 KPIs Leche</button>
+    <button onclick="showTab('calostro',this)">🧴 Calostro</button>
     <button onclick="showTab('resumen-semanal',this)">📋 Resumen Semanal</button>
     <button onclick="showTab('dash-machos',this)">🐂 Desarrollo Machos</button>
     <button onclick="showTab('inventario',this)">🐮 Inventario</button>
@@ -616,6 +617,37 @@
 
     <!-- ===== INVENTARIO ===== -->
     <!-- ===== VENTA VAQUILLAS ===== -->
+    <!-- ===== CALOSTRO ===== -->
+    <div id="tab-calostro" class="hidden">
+      <div class="section-header">
+        <span class="section-title">🧴 Calostro</span>
+        <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap">
+          <label style="font-size:.82rem">Desde</label><input type="date" id="cal-desde" onchange="renderCalostroTab()" style="padding:.3rem .5rem;border-radius:6px;border:1px solid var(--border);font-size:.85rem"/>
+          <label style="font-size:.82rem">Hasta</label><input type="date" id="cal-hasta" onchange="renderCalostroTab()" style="padding:.3rem .5rem;border-radius:6px;border:1px solid var(--border);font-size:.85rem"/>
+          <select id="cal-raza" onchange="renderCalostroTab()" style="padding:.3rem .5rem;border-radius:6px;border:1px solid var(--border);font-size:.85rem"><option value="">Todas las razas</option><option value="H">Holstein</option><option value="J">Jersey</option></select>
+        </div>
+      </div>
+      <div class="kpi-group-label">📊 Resumen del periodo</div>
+      <div id="cal-kpis" class="kpi-grid" style="margin-bottom:1.2rem"></div>
+      <div class="kpi-group-label">📅 Balance por mes</div>
+      <div id="cal-mes" style="margin-bottom:1.2rem"></div>
+      <div class="kpi-group-label">🐄 Vaquillas (1er parto) vs Vacas (2+)</div>
+      <div id="cal-madre-tab" style="margin-bottom:1.2rem"></div>
+      <div class="kpi-group-label">💲 Venta de calostro</div>
+      <div style="border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;margin-bottom:.8rem;max-width:860px">
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:flex-end">
+          <div><label style="font-size:.75rem;color:var(--text-muted)">Fecha</label><br><input type="date" id="vc-fecha" style="padding:.3rem .5rem;border-radius:6px;border:1px solid var(--border);font-size:.85rem"/></div>
+          <div><label style="font-size:.75rem;color:var(--text-muted)">Litros</label><br><input type="number" id="vc-litros" step="0.1" min="0" inputmode="decimal" style="padding:.3rem .5rem;border-radius:6px;border:1px solid var(--border);font-size:.85rem;width:90px"/></div>
+          <div><label style="font-size:.75rem;color:var(--text-muted)">Importe total ($)</label><br><input type="number" id="vc-importe" step="1" min="0" inputmode="decimal" style="padding:.3rem .5rem;border-radius:6px;border:1px solid var(--border);font-size:.85rem;width:110px"/></div>
+          <div><label style="font-size:.75rem;color:var(--text-muted)">Comprador</label><br><input type="text" id="vc-comprador" list="vc-comp-list" style="padding:.3rem .5rem;border-radius:6px;border:1px solid var(--border);font-size:.85rem;width:150px"/><datalist id="vc-comp-list"></datalist></div>
+          <div><label style="font-size:.75rem;color:var(--text-muted)">Nota</label><br><input type="text" id="vc-nota" style="padding:.3rem .5rem;border-radius:6px;border:1px solid var(--border);font-size:.85rem;width:170px"/></div>
+          <button class="btn btn-primary btn-sm" onclick="guardarVentaCalostro()">💾 Guardar venta</button>
+        </div>
+        <div id="vc-info" style="font-size:.82rem;color:var(--text-muted);margin-top:.4rem"></div>
+      </div>
+      <div id="vc-lista"></div>
+    </div>
+
     <div id="tab-venta-vaquillas" class="hidden">
       <div class="section-header">
         <span class="section-title">💰 Venta de Vaquillas</span>
@@ -1309,7 +1341,7 @@ async function sbFetch(path,method='GET',body=null){
 function showTab(tab,btn){
   document.querySelectorAll('#mainNav button').forEach(b=>b.classList.remove('active'));
   btn.classList.add('active');
-  ['dashboard','dash-gdp','dash-machos','dash-morbilidad','dash-leche','resumen-semanal','venta-vaquillas','reg-partos','reg-pesajes','refractometria','inventario','clin-activas','clin-vacunas','clin-admin','corrales','leche','calfexpert','ficha-animal'].forEach(t=>{
+  ['dashboard','dash-gdp','dash-machos','dash-morbilidad','dash-leche','resumen-semanal','calostro','venta-vaquillas','reg-partos','reg-pesajes','refractometria','inventario','clin-activas','clin-vacunas','clin-admin','corrales','leche','calfexpert','ficha-animal'].forEach(t=>{
     const el=document.getElementById('tab-'+t);
     if(el) el.classList.add('hidden');
   });
@@ -1321,6 +1353,7 @@ function showTab(tab,btn){
   if(tab==='resumen-semanal') loadResumenSemanal();
   if(tab==='inventario') loadInventario();
   if(tab==='venta-vaquillas') loadVentaVaquillas();
+  if(tab==='calostro') loadCalostroTab();
   if(tab==='clin-activas') loadClinActivas();
   if(tab==='clin-vacunas') loadClinVacunas();
   if(tab==='clin-admin') loadClinAdmin();
@@ -1344,7 +1377,7 @@ function showTab(tab,btn){
 
 // ==================== DATA LOAD ====================
 async function loadPartos(){
-  const data=await sbFetch('partos_crianza?order=fecha_parto.asc&limit=10000');
+  const data=await sbFetchAll('partos_crianza?order=fecha_parto.asc,id.asc');   // todos (no solo los primeros 1000)
   allPartos=data;
   renderPartos(data);
   renderStats(data);
@@ -3848,6 +3881,101 @@ async function cargarParidas(){
   });
   window._paridas=par;
   return par;
+}
+
+// ==================== CALOSTRO (pestaña) ====================
+// Ventas de calostro en tabla ventas_calostro (fecha, litros, importe, comprador, nota).
+const FALTA_VC_MSG='Falta crear la tabla de ventas de calostro en Supabase. En SQL Editor corre una sola vez:\n\ncreate table if not exists ventas_calostro (id bigserial primary key, fecha date not null, litros numeric, importe numeric, comprador text, nota text, created_at timestamptz default now());\nalter table ventas_calostro enable row level security;\ncreate policy "acceso app" on ventas_calostro for all using (true) with check (true);';
+async function loadCalostroTab(){
+  if(!allPartos||!allPartos.length) await loadPartos();
+  const d=document.getElementById('cal-desde'), h=document.getElementById('cal-hasta');
+  if(!d.value){d.value=new Date().getFullYear()+'-01-01';}
+  const vf=document.getElementById('vc-fecha'); if(!vf.value) vf.value=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+  const res=await fetch(`${SUPABASE_URL}/rest/v1/ventas_calostro?order=fecha.desc,id.desc`,{headers:{'apikey':SUPABASE_KEY,'Authorization':`Bearer ${SUPABASE_KEY}`}});
+  if(res.ok){window._ventasCal=await res.json(); window._vcFalta=false;} else {window._ventasCal=[]; window._vcFalta=true;}
+  renderCalostroTab();
+}
+function renderCalostroTab(){
+  const desde=document.getElementById('cal-desde').value||'0000', hasta=document.getElementById('cal-hasta').value||'9999';
+  const raza=document.getElementById('cal-raza').value;
+  const n=v=>{const x=parseFloat(v);return isNaN(x)?0:x;};
+  const num=v=>{const x=parseFloat(v);return isNaN(x)?null:x;};
+  const data=(allPartos||[]).filter(r=>r.fecha_parto&&r.fecha_parto>=desde&&r.fecha_parto<=hasta&&!esComprada(r)&&(!raza||r.raza===raza));
+  const ventas=(window._ventasCal||[]).filter(v=>v.fecha>=desde&&v.fecha<=hasta);
+  const mesesN=['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
+  const M={}; const mk=k=>M[k]=M[k]||{k,partos:0,madres:new Set(),ordenadas:new Set(),ord:0,dado:0,bolsa:0,vend:0,imp:0,cal1:[],calT:[],bolsaN:0};
+  data.forEach(r=>{
+    const x=mk(r.fecha_parto.slice(0,7)); x.partos++;
+    const madre=String(r.madre_vaca||r.madre_vaquilla||'').trim()+'|'+r.fecha_parto; x.madres.add(madre);
+    const o=n(r.o1_lts)+n(r.o2_lts); x.ord+=o; if((n(r.o1_lts)>0)||num(r.o1_calidad)!=null) x.ordenadas.add(madre);
+    const t1=n(r.c1_lts), t2=n(r.c2_lts);
+    if(r.c1_bolsa) {x.bolsa+=t1; if(t1) x.bolsaN++;} else x.dado+=t1;
+    if(r.c2_bolsa) {x.bolsa+=t2; if(t2) x.bolsaN++;} else x.dado+=t2;
+    if(num(r.o1_calidad)!=null&&n(r.o1_lts)>0) x.cal1.push(num(r.o1_calidad));
+    [['c1_calidad','c1_bolsa'],['c2_calidad','c2_bolsa']].forEach(([c,b])=>{if(!r[b]&&num(r[c])!=null) x.calT.push(num(r[c]));});
+  });
+  ventas.forEach(v=>{const x=mk(v.fecha.slice(0,7)); x.vend+=n(v.litros); x.imp+=n(v.importe);});
+  const ks=Object.keys(M).sort().reverse();
+  const avgA=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:null;
+  const T={partos:0,mad:0,ordn:0,ord:0,dado:0,bolsa:0,vend:0,imp:0,cal1:[],calT:[]};
+  ks.forEach(k=>{const x=M[k];T.partos+=x.partos;T.mad+=x.madres.size;T.ordn+=x.ordenadas.size;T.ord+=x.ord;T.dado+=x.dado;T.bolsa+=x.bolsa;T.vend+=x.vend;T.imp+=x.imp;T.cal1.push(...x.cal1);T.calT.push(...x.calT);});
+  const f0=v=>Math.round(v).toLocaleString('es-MX'), mx=v=>'$'+Math.round(v).toLocaleString('es-MX');
+  const sobr=T.ord-T.dado-T.vend, apro=T.ord?Math.round((T.dado+T.vend)/T.ord*100):null;
+  document.getElementById('cal-kpis').innerHTML=
+    kpiCard('L ordeñados',f0(T.ord)+' L','',`${T.ordn} de ${T.mad} madres ordeñadas (${T.mad?Math.round(T.ordn/T.mad*100):0}%)`,'',false)+
+    kpiCard('L dados (de vaca)',f0(T.dado)+' L','',`${T.ord?Math.round(T.dado/T.ord*100):0}% de lo ordeñado`,'',false)+
+    kpiCard('L vendidos',f0(T.vend)+' L','',T.imp?mx(T.imp)+(T.vend?` · ${mx(T.imp/T.vend)}/L`:''):'','',false)+
+    kpiCard('Sobrante / banco',f0(sobr)+' L','','ordeñado − dado − vendido','',false)+
+    kpiCard('% aprovechado',apro!=null?apro+'%':'—','','(dado + vendido) ÷ ordeñado','',false)+
+    kpiCard('L de bolsa / SUST',f0(T.bolsa)+' L','','no cuenta como dado','',false)+
+    kpiCard('Calidad prom. 1ª ordeña',avgA(T.cal1)!=null?avgA(T.cal1).toFixed(0):'—','',`${T.cal1.length} ordeñas`,'',false)+
+    kpiCard('Calidad prom. tomas',avgA(T.calT)!=null?avgA(T.calT).toFixed(0):'—','','sin bolsa','',false);
+  const cls=p=>p==null?'':p>=90?'gdp-ok':p>=75?'gdp-warn':'gdp-bad';
+  document.getElementById('cal-mes').innerHTML=ks.length?`<div class="table-wrap"><table><thead><tr><th>Mes</th><th>Partos</th><th>% madres<br><small>ordeñadas</small></th><th>L ordeñados</th><th>L dados<br><small>de vaca</small></th><th>L vendidos</th><th>$ venta</th><th>Sobrante<br><small>banco / tirado</small></th><th>% aprovechado</th><th>L bolsa</th><th>Cal. 1ª ordeña</th><th>Cal. tomas</th></tr></thead><tbody>`+
+    ks.map(k=>{const x=M[k],[y,m]=k.split('-'),so=x.ord-x.dado-x.vend,ap=x.ord?Math.round((x.dado+x.vend)/x.ord*100):null,pm=x.madres.size?Math.round(x.ordenadas.size/x.madres.size*100):null;
+      return `<tr><td style="font-weight:600;white-space:nowrap">${mesesN[parseInt(m)-1]} ${y}</td><td class="mono">${x.partos}</td><td class="mono">${pm!=null?pm+'%':'—'}</td>
+      <td class="mono">${f0(x.ord)} L</td><td class="mono">${f0(x.dado)} L</td><td class="mono">${x.vend?f0(x.vend)+' L':'—'}</td><td class="mono">${x.imp?mx(x.imp):'—'}</td>
+      <td class="mono ${so<0?'gdp-bad':''}">${so>=0?'':'−'}${f0(Math.abs(so))} L</td><td class="mono ${cls(ap)}" style="font-weight:700">${ap!=null?ap+'%':'—'}</td>
+      <td class="mono">${x.bolsa?f0(x.bolsa)+' L':'—'}</td><td class="mono">${avgA(x.cal1)!=null?avgA(x.cal1).toFixed(0):'—'}</td><td class="mono">${avgA(x.calT)!=null?avgA(x.calT).toFixed(0):'—'}</td></tr>`;}).join('')+
+    `</tbody></table></div><p style="font-size:.76rem;color:var(--text-muted)">Sobrante = lo ordeñado que no se dio ni se vendió (fue al banco o se tiró). Negativo = se dio más de lo ordeñado (salió del banco). % aprovechado: verde ≥90%, naranja ≥75%. Sin compradas.</p>`:'<p style="color:var(--text-muted)">Sin datos en el periodo.</p>';
+  // Vaquillas vs vacas
+  const tipo=r=>String(r.madre_vaquilla||'').trim()?'VQ':String(r.madre_vaca||'').trim()?'VACA':null;
+  const st=t=>{const d=data.filter(r=>tipo(r)===t); const mad={}; d.forEach(r=>{const k=String(r.madre_vaquilla||r.madre_vaca)+'|'+r.fecha_parto; mad[k]=mad[k]||((n(r.o1_lts)>0)||num(r.o1_calidad)!=null);});
+    const v=f=>d.map(r=>num(r[f])).filter(x=>x!=null); const o1=v('o1_lts'),o2=v('o2_lts');
+    return {n:d.length,pm:Object.keys(mad).length?Math.round(Object.values(mad).filter(Boolean).length/Object.keys(mad).length*100):null,o1:avgA(o1),o2:avgA(o2),c1:avgA(v('o1_calidad')),c2:avgA(v('o2_calidad')),p2:o1.length?Math.round(o2.length/o1.length*100):null};};
+  const A=st('VQ'),B=st('VACA'), fx=(v,d)=>v==null?'—':v.toFixed(d);
+  const fila=(l,a,b,f)=>`<tr><td>${l}</td><td class="mono">${f(a)}</td><td class="mono">${f(b)}</td></tr>`;
+  document.getElementById('cal-madre-tab').innerHTML=`<div class="table-wrap" style="max-width:560px"><table><thead><tr><th>Indicador</th><th>🐄 Vaquillas</th><th>🐮 Vacas</th></tr></thead><tbody>
+    ${fila('Partos',A.n,B.n,v=>v)}${fila('% madres ordeñadas',A.pm,B.pm,v=>v==null?'—':v+'%')}${fila('Lts 1ª ordeña (prom)',A.o1,B.o1,v=>fx(v,2)+' L')}${fila('Lts 2ª ordeña (prom)',A.o2,B.o2,v=>fx(v,2)+' L')}
+    ${fila('Calidad 1ª ordeña',A.c1,B.c1,v=>fx(v,0))}${fila('Calidad 2ª ordeña',A.c2,B.c2,v=>fx(v,0))}${fila('% ordeñadas 2 veces',A.p2,B.p2,v=>v==null?'—':v+'%')}</tbody></table></div>`;
+  // Ventas
+  const lista=document.getElementById('vc-lista');
+  if(window._vcFalta){lista.innerHTML=`<pre style="white-space:pre-wrap;font-size:.78rem;background:#fff3cd;padding:.6rem;border-radius:6px">⚠️ ${FALTA_VC_MSG}</pre>`;return;}
+  const comp=[...new Set((window._ventasCal||[]).map(v=>v.comprador).filter(Boolean))].sort();
+  document.getElementById('vc-comp-list').innerHTML=comp.map(c=>`<option value="${escHtmlM(c)}">`).join('');
+  lista.innerHTML=ventas.length?`<div class="table-wrap" style="max-width:860px"><table><thead><tr><th>Fecha</th><th>Litros</th><th>Importe</th><th>$/L</th><th>Comprador</th><th>Nota</th><th></th></tr></thead><tbody>`+
+    ventas.map(v=>`<tr><td class="mono">${fmtFecha(v.fecha)}</td><td class="mono">${n(v.litros)} L</td><td class="mono">${v.importe?mx(v.importe):'—'}</td><td class="mono">${v.importe&&v.litros?mx(v.importe/v.litros):'—'}</td>
+      <td>${escHtmlM(v.comprador||'—')}</td><td style="font-size:.8rem">${escHtmlM(v.nota||'')}</td><td><button class="btn btn-secondary btn-sm" onclick="borrarVentaCalostro(${v.id})">🗑️</button></td></tr>`).join('')+
+    `</tbody></table></div>`:'<p style="color:var(--text-muted);font-size:.85rem">Sin ventas en el periodo.</p>';
+}
+async function guardarVentaCalostro(){
+  const info=document.getElementById('vc-info');
+  if(window._vcFalta){alert(FALTA_VC_MSG);return;}
+  const fecha=document.getElementById('vc-fecha').value, litros=parseFloat(document.getElementById('vc-litros').value);
+  const importe=parseFloat(document.getElementById('vc-importe').value);
+  if(!fecha||isNaN(litros)||litros<=0){info.textContent='⚠️ Pon fecha y litros.';return;}
+  const reg={fecha,litros,importe:isNaN(importe)?null:importe,comprador:document.getElementById('vc-comprador').value.trim()||null,nota:document.getElementById('vc-nota').value.trim()||null};
+  const res=await fetch(`${SUPABASE_URL}/rest/v1/ventas_calostro`,{method:'POST',headers:{'apikey':SUPABASE_KEY,'Authorization':`Bearer ${SUPABASE_KEY}`,'Content-Type':'application/json','Prefer':'return=minimal'},body:JSON.stringify(reg)});
+  if(!res.ok){const t=await res.text(); info.textContent='❌ '+t.slice(0,150); if(/ventas_calostro/.test(t)) alert(FALTA_VC_MSG); return;}
+  info.textContent=`✅ Venta de ${litros} L guardada`;
+  ['vc-litros','vc-importe','vc-nota'].forEach(id=>document.getElementById(id).value='');
+  loadCalostroTab();
+}
+async function borrarVentaCalostro(id){
+  if(!confirm('¿Borrar esta venta de calostro?')) return;
+  if(!await checkPass()){alert('Contraseña incorrecta');return;}
+  await fetch(`${SUPABASE_URL}/rest/v1/ventas_calostro?id=eq.${id}`,{method:'DELETE',headers:{'apikey':SUPABASE_KEY,'Authorization':`Bearer ${SUPABASE_KEY}`}});
+  loadCalostroTab();
 }
 
 // ==================== VENTA DE VAQUILLAS ====================
