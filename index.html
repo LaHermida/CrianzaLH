@@ -4162,8 +4162,17 @@ async function actualizarPartosMes(event){
   if(!await checkPass()){alert('Contraseña incorrecta');return;}
   const panel=document.getElementById('act-partos-panel');
   panel.innerHTML='<p style="color:var(--text-muted)">Leyendo archivo y comparando...</p>';
-  const cola=construirColaPartos(await leerPartosArchivo(file));
+  let cola=construirColaPartos(await leerPartosArchivo(file));
   if(!cola.length){panel.innerHTML='';alert('No encontré partos en el archivo.');return;}
+  // Desde qué fecha actualizar (lo anterior no se toca)
+  const f0=cola.map(r=>r.fecha_parto).sort()[0];
+  const resp=prompt('¿Desde qué fecha actualizar? (DD/MM/YYYY)\nLo anterior a esa fecha no se toca.',isoToDDMM(f0));
+  if(resp===null){panel.innerHTML='';return;}
+  const desdeU=ddmmToISO(resp.trim())||f0;
+  const raras=cola.filter(r=>r.fecha_parto<desdeU&&r.fecha_parto.slice(0,4)!==desdeU.slice(0,4));
+  if(raras.length) alert(`⚠️ ${raras.length} parto(s) con año distinto (ej. ${isoToDDMM(raras[0].fecha_parto)}). Se omiten: corrige la fecha en el Excel.`);
+  cola=cola.filter(r=>r.fecha_parto>=desdeU);
+  if(!cola.length){panel.innerHTML='';alert('No hay partos desde esa fecha.');return;}
   const fechas=cola.map(r=>r.fecha_parto).sort();
   const desde=fechas[0], hasta=fechas[fechas.length-1];
   const app=await sbFetchAll(`partos_crianza?fecha_parto=gte.${desde}&fecha_parto=lte.${hasta}&order=fecha_parto.asc,id.asc`);
