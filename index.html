@@ -4526,7 +4526,11 @@ function mapPartoRowFromExcel(row, isTwinSecond=false){
   const c2hora_raw= viejo2 ? g(18) : g(20);
   // Si litros y calidad vienen cruzados (litros > 10 y calidad ≤ 10), se voltean
   const fixLtsCal=(lts,cal)=>{const l=toFloat(lts), c=toFloat(cal); if(l!=null&&c!=null&&l>10&&c<=10) return [c,l]; return [l,c];};
-  const [c1L,c1C]=fixLtsCal(g(14),g(15));
+  // 1ª toma normalmente Hora(13)·Litros(14)·Calidad(15); si la hora viene en la 15, está volteada
+  const volt1 = esHora(g(15)) && !esHora(g(13));
+  const c1cal_raw = volt1 ? g(13) : g(15);
+  const c1hora_raw= volt1 ? g(15) : g(13);
+  const [c1L,c1C]=fixLtsCal(g(14),c1cal_raw);
   const [c2L,c2C]=fixLtsCal(g(19),c2cal_raw);
 
   // Twins: second row gets no ordeña data (counted only once per mother)
@@ -4548,10 +4552,10 @@ function mapPartoRowFromExcel(row, isTwinSecond=false){
     dias_reto:      toFloat(g(10)),
     partero:        toStr(g(11)),
     hora_parto:     excelTimeToHHMM(g(12)),
-    c1_hora:        excelTimeToHHMM(g(13)),
+    c1_hora:        excelTimeToHHMM(String(c1hora_raw??'').replace('_',':')),
     c1_lts:         c1L,
     c1_calidad:     c1C,
-    ...(/bolsa|sust/i.test(String(g(15)??''))?{c1_bolsa:true}:{}),
+    ...(/bolsa|sust/i.test(String(c1cal_raw??''))?{c1_bolsa:true}:{}),
     c1_calostrero:  toStr(g(16)),
     c1_sonda:       toStr(g(17)),
     c2_hora:        excelTimeToHHMM(String(c2hora_raw??'').replace('_',':')),
