@@ -4459,7 +4459,7 @@ function mapPartoRowFromExcel(row, isTwinSecond=false){
   // 0=fecha,1=vaca,2=vaquilla,3=hembra,4=macho,5=raza,6=dia_noche
   // 7=dificultad,8=peso,9=gest,10=reto,11=partero,12=hora_parto
   // 13=c1_hora,14=c1_lts,15=c1_calidad,16=c1_calostrero,17=c1_sonda
-  // 18=c2_hora,19=c2_lts,20=c2_calidad,21=c2_calostrero,22=c2_sonda
+  // 18=c2_calidad,19=c2_lts,20=c2_hora (formato actual; se detecta el viejo hora/lts/calidad),21=c2_calostrero,22=c2_sonda
   // 23=o1_refrac,24=o1_lts,25=o1_calidad,26=o2_lts,27=o2_calidad
   const p = row.__row || [];
   const raw = row.__raw || p;
@@ -4484,6 +4484,17 @@ function mapPartoRowFromExcel(row, isTwinSecond=false){
   else if(es_macho){ sexo='M'; hembra=null; }
   else             { sexo='H'; hembra=hembra_raw||null; }
 
+  // 2ª toma: el archivo trae Calidad(18) · Litros(19) · Hora(20). Archivos viejos podían traer Hora · Litros · Calidad.
+  // Se detecta por renglón: si la col 18 parece hora (tiene ":") es el formato viejo.
+  const esHora=v=>v!=null&&/^\s*\d{1,2}\s*[:_]\s*\d{2}/.test(String(v));
+  const viejo2 = esHora(g(18)) && !esHora(g(20));
+  const c2cal_raw = viejo2 ? g(20) : g(18);
+  const c2hora_raw= viejo2 ? g(18) : g(20);
+  // Si litros y calidad vienen cruzados (litros > 10 y calidad ≤ 10), se voltean
+  const fixLtsCal=(lts,cal)=>{const l=toFloat(lts), c=toFloat(cal); if(l!=null&&c!=null&&l>10&&c<=10) return [c,l]; return [l,c];};
+  const [c1L,c1C]=fixLtsCal(g(14),g(15));
+  const [c2L,c2C]=fixLtsCal(g(19),c2cal_raw);
+
   // Twins: second row gets no ordeña data (counted only once per mother)
   const o1_lts    = isTwinSecond ? null : toFloat(g(24));
   const o1_calidad= isTwinSecond ? null : toFloat(g(25));
@@ -4504,15 +4515,15 @@ function mapPartoRowFromExcel(row, isTwinSecond=false){
     partero:        toStr(g(11)),
     hora_parto:     excelTimeToHHMM(g(12)),
     c1_hora:        excelTimeToHHMM(g(13)),
-    c1_lts:         toFloat(g(14)),
-    c1_calidad:     toFloat(g(15)),
+    c1_lts:         c1L,
+    c1_calidad:     c1C,
     ...(/bolsa|sust/i.test(String(g(15)??''))?{c1_bolsa:true}:{}),
     c1_calostrero:  toStr(g(16)),
     c1_sonda:       toStr(g(17)),
-    c2_hora:        excelTimeToHHMM(g(18)),
-    c2_lts:         toFloat(g(19)),
-    c2_calidad:     toFloat(g(20)),
-    ...(/bolsa|sust/i.test(String(g(20)??''))?{c2_bolsa:true}:{}),
+    c2_hora:        excelTimeToHHMM(String(c2hora_raw??'').replace('_',':')),
+    c2_lts:         c2L,
+    c2_calidad:     c2C,
+    ...(/bolsa|sust/i.test(String(c2cal_raw??''))?{c2_bolsa:true}:{}),
     c2_calostrero:  toStr(g(21)),
     c2_sonda:       toStr(g(22)),
     o1_refrac:      toFloat(g(23)),
