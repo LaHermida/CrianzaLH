@@ -1955,7 +1955,7 @@ async function unificarNombres(){
 async function marcarBolsasDesdeExcel(event){
   const file=event.target.files[0]; if(!file) return; event.target.value='';
   if(!await checkPass()){alert('Contraseña incorrecta');return;}
-  const rows=await readFile(file);
+  const rows=await leerPartosArchivo(file);
   const marcas=[];
   rows.forEach(r=>{let m=null; try{m=mapPartoRowFromExcel(r);}catch(e){} if(!m||!m.fecha_parto) return;
     if(!(m.c1_bolsa||m.c2_bolsa)) return;
@@ -4062,11 +4062,43 @@ function cancelPass(){
 async function importPartos(event){
   if(!await checkPass()){alert('Contraseña incorrecta');event.target.value='';return;}
   const file=event.target.files[0];if(!file)return;event.target.value='';
-  const rows=await readFile(file);
-  if(!rows.length){alert('Archivo vacío.');return;}
+  const rows=await leerPartosArchivo(file);
+  if(!rows.length){alert('No encontré partos (busco el encabezado "FECHA PARTO").');return;}
   importType='partos';
   importQueue=construirColaPartos(rows);
   showImportPreview(importQueue.length,rows.length);
+}
+// Lee un archivo de partos: CSV o Excel con una o varias hojas (ej. una por mes).
+// En cada hoja busca el renglón "FECHA PARTO", si no hay columna Raza la inserta vacía (enero–marzo),
+// y se detiene donde empiezan las tablas de resumen de abajo.
+async function leerPartosArchivo(file){
+  const normH=v=>String(v??'').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim().toLowerCase();
+  const esFechaCelda=v=>(typeof v==='number'&&v>30000&&v<60000)||/^\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}$/.test(String(v??'').trim())||/^\d{4}-\d{2}-\d{2}/.test(String(v??''));
+  const procesar=(arrays,hoja)=>{
+    const hi=arrays.slice(0,8).findIndex(r=>r&&normH(r[0])==='fecha parto');
+    if(hi<0) return [];
+    const tieneRaza=(arrays[hi]||[]).some(h=>normH(h)==='raza');
+    const out=[]; let blancos=0;
+    for(let i=hi+1;i<arrays.length;i++){
+      const r=(arrays[i]||[]).slice();
+      if(!r.some(v=>v!==null&&v!==undefined&&String(v).trim()!=='')){ if(++blancos>=2) break; continue; }
+      blancos=0;
+      if(r[0]!==null&&r[0]!==undefined&&String(r[0]).trim()!==''&&!esFechaCelda(r[0])) break;   // tabla de resumen
+      if(!r.slice(1,28).some(v=>v!==null&&v!==undefined&&String(v).trim()!=='')) continue;        // renglón solo con fecha
+      if(!tieneRaza) r.splice(5,0,null);
+      out.push({__row:r,__raw:r,__hoja:hoja});
+    }
+    return out;
+  };
+  if(file.name.toLowerCase().endsWith('.csv')){
+    const rows=await readFile(file);
+    const hdr=Object.keys(rows[0]||{}).filter(k=>!k.startsWith('__'));
+    return procesar([hdr,...rows.map(r=>r.__row)],'CSV');
+  }
+  const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});   // sin cellDates: fechas y horas llegan como número de Excel
+  let todas=[];
+  wb.SheetNames.forEach(n=>{ todas=todas.concat(procesar(XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,defval:null,raw:true}),n)); });
+  return todas;
 }
 function construirColaPartos(rows){
   // Detect twins: same madre + same fecha on consecutive rows
@@ -4130,7 +4162,7 @@ async function actualizarPartosMes(event){
   if(!await checkPass()){alert('Contraseña incorrecta');return;}
   const panel=document.getElementById('act-partos-panel');
   panel.innerHTML='<p style="color:var(--text-muted)">Leyendo archivo y comparando...</p>';
-  const cola=construirColaPartos(await readFile(file));
+  const cola=construirColaPartos(await leerPartosArchivo(file));
   if(!cola.length){panel.innerHTML='';alert('No encontré partos en el archivo.');return;}
   const fechas=cola.map(r=>r.fecha_parto).sort();
   const desde=fechas[0], hasta=fechas[fechas.length-1];
@@ -4488,7 +4520,7 @@ function mapPartoRowFromExcel(row, isTwinSecond=false){
 
   // 2ª toma: el archivo trae Calidad(18) · Litros(19) · Hora(20). Archivos viejos podían traer Hora · Litros · Calidad.
   // Se detecta por renglón: si la col 18 parece hora (tiene ":") es el formato viejo.
-  const esHora=v=>v!=null&&/^\s*\d{1,2}\s*[:_]\s*\d{2}/.test(String(v));
+  const esHora=v=>v!=null&&v!==''&&((typeof v==='number'&&v>=0&&v<1)||/^\s*\d{1,2}\s*[:_]\s*\d{2}/.test(String(v)));
   const viejo2 = esHora(g(18)) && !esHora(g(20));
   const c2cal_raw = viejo2 ? g(20) : g(18);
   const c2hora_raw= viejo2 ? g(18) : g(20);
@@ -4506,7 +4538,7 @@ function mapPartoRowFromExcel(row, isTwinSecond=false){
   return {
     fecha_parto:    parseDateFlex(gRaw(0)),
     madre_vaca:     toStr(g(1)),
-    madre_vaquilla: toStr(g(2)),
+    madre_vaquilla: (toStr(g(1))&&toStr(g(2))&&(!/\d/.test(String(g(2)))||String(g(2)).trim()===String(g(1)).trim()))?null:toStr(g(2)),
     hembra, sexo,
     raza:           toStr(g(5)),
     dia_noche:      toStr(g(6)),
