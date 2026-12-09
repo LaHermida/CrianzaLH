@@ -4534,10 +4534,21 @@ function mapPartoRowFromExcel(row, isTwinSecond=false){
   const [c2L,c2C]=fixLtsCal(g(19),c2cal_raw);
 
   // Twins: second row gets no ordeña data (counted only once per mother)
-  const o1_lts    = isTwinSecond ? null : toFloat(g(24));
-  const o1_calidad= isTwinSecond ? null : toFloat(g(25));
-  const o2_lts    = isTwinSecond ? null : toFloat(g(26));
-  const o2_calidad= isTwinSecond ? null : toFloat(g(27));
+  // Ordeñas con texto (reglas de La Hermida):
+  //  "sangre", "no se levantó" (y "caída", "débil", "se atoró") → litros 0, sin calidad
+  //  Brix alto (34–35 brix) → calidad 116 (más de 115) · Brix bajo (11–11.5 brix) → calidad 29 (menos de 30)
+  const ordena=(iL,iC)=>{
+    const tL=String(g(iL)??'').toLowerCase(), tC=String(g(iC)??'').toLowerCase();
+    if(/sang|levant|no se|ca[ií]d|d[eé]bil|devil|atoro|atoró/.test(tL+' '+tC)) return [g(iL)!=null||g(iC)!=null?0:null,null];
+    let cal=toFloat(g(iC));
+    if(/brix/.test(tC)){ const n=parseFloat(tC.replace(',','.').replace(/[^\d.]/g,'')); cal=isNaN(n)?null:(n>=20||n<1?116:29); }
+    return [toFloat(g(iL)),cal];
+  };
+  const [o1L,o1C]=ordena(24,25), [o2L,o2C]=ordena(26,27);
+  const o1_lts    = isTwinSecond ? null : o1L;
+  const o1_calidad= isTwinSecond ? null : o1C;
+  const o2_lts    = isTwinSecond ? null : o2L;
+  const o2_calidad= isTwinSecond ? null : o2C;
 
   return {
     fecha_parto:    parseDateFlex(gRaw(0)),
