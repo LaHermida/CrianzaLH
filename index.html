@@ -785,8 +785,11 @@
           <button class="btn btn-secondary" onclick="document.getElementById('importDesarrolloFile').click()">📥 Importar Desarrollo (MEDIR)</button>
           <input type="file" id="importDesarrolloFile" accept=".csv,.xlsx,.xls" class="hidden" onchange="importDesarrollo(event)"/>
           <span id="ultimo-desarrollo" style="font-size:.82rem;color:var(--text-muted)"></span>
+          <button class="btn btn-secondary" title="Sube el Excel de pesajes de leche (una hoja por mes): agrega las que faltan, corrige pesos distintos y quita duplicados" onclick="document.getElementById('actPesajesFile').click()">🔄 Actualizar pesajes leche</button>
+          <input type="file" id="actPesajesFile" accept=".xlsx,.xls" class="hidden" onchange="actualizarPesajesLeche(event)"/>
         </div>
       </div>
+      <div id="act-pesajes-panel"></div>
       <div class="table-wrap">
         <table>
           <thead>
@@ -4512,6 +4515,108 @@ function clasificarMotivo(razon){
   if(r.includes('VENDIDA')||r.includes('CARNE')) return 'Vendida';
   // Everything else is Muerta - Otra
   return 'Muerta - Otra';
+}
+
+// ==================== ACTUALIZAR PESAJES DE LECHE (Excel por meses) ====================
+// Lee todas las hojas con columna "Numero Becerra" y pares (Fecha pesada | Kg. a XX DIAS). Compara con pesajes_crianza por arete + fecha.
+function leerPesajesLecheWB(wb){
+  const out=[], omitidos=[];
+  const toISO=v=>typeof v==='number'?excelDateToISO(v):parseDateFlex(v);
+  wb.SheetNames.forEach(hoja=>{
+    const A=XLSX.utils.sheet_to_json(wb.Sheets[hoja],{header:1,defval:null,raw:true});
+    if(!A.length||String(A[0][2]??'').trim().toLowerCase()!=='numero becerra') return;
+    const H=A[0].map(h=>String(h??'').trim().toLowerCase());
+    const pares=[]; H.forEach((h,i)=>{ if(h.startsWith('fecha')&&!h.includes('nac')&&(H[i+1]||'').startsWith('kg')) pares.push([i,i+1,H[i+1]]); });
+    A.slice(1).forEach((r,ix)=>{
+      const raw=r[2]; if(raw==null||raw==='') return;
+      const ar=String(raw).trim().replace(/\.0$/,'');
+      if(!/^\d+$/.test(ar)){ omitidos.push(`${hoja} renglón ${ix+2}: "${ar}" (no es arete de hembra)`); return; }
+      pares.forEach(([fi,ki,nom])=>{
+        const f=r[fi], k=r[ki];
+        if((f==null||f==='')&&(k==null||k==='')) return;
+        const fecha=toISO(f), peso=parseFloat(k);
+        if(!fecha){ omitidos.push(`${hoja} renglón ${ix+2} · ${ar}: pesada sin fecha`); return; }
+        if(isNaN(peso)){ omitidos.push(`${hoja} renglón ${ix+2} · ${ar}: pesada del ${isoToDDMM(fecha)} sin peso`); return; }
+        out.push({hembra:ar,fecha,peso,hoja,fila:ix+2,col:nom});
+      });
+    });
+  });
+  return {pesadas:out,omitidos};
+}
+async function actualizarPesajesLeche(event){
+  const file=event.target.files[0]; if(!file) return; event.target.value='';
+  if(!await checkPass()){alert('Contraseña incorrecta');return;}
+  const panel=document.getElementById('act-pesajes-panel');
+  panel.innerHTML='<p style="color:var(--text-muted)">Leyendo y comparando...</p>';
+  const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
+  const {pesadas,omitidos}=leerPesajesLecheWB(wb);
+  if(!pesadas.length){panel.innerHTML='';alert('No encontré pesadas (busco hojas con la columna "Numero Becerra").');return;}
+  const app=await sbFetchAll('pesajes_crianza?order=fecha.asc,id.asc');
+  const porClave={}; (app||[]).forEach(r=>{const k=String(r.hembra).trim()+'|'+String(r.fecha).slice(0,10); (porClave[k]=porClave[k]||[]).push(r);});
+  const nuevas=[], cambios=[], iguales=[], borrar=[];
+  const vistos=new Set();
+  pesadas.forEach(p=>{
+    const k=p.hembra+'|'+p.fecha; if(vistos.has(k)) return; vistos.add(k);
+    const ex=porClave[k]||[];
+    if(!ex.length){nuevas.push(p);return;}
+    const igual=ex.find(r=>Math.abs(parseFloat(r.peso)-p.peso)<0.01);
+    const base=igual||ex[0];
+    if(igual) iguales.push(p); else cambios.push({p,r:base});
+    ex.filter(r=>r!==base).forEach(r=>borrar.push({r,p}));     // duplicados en la app
+  });
+  // En la app pero no en el Excel (solo aretes que vienen en el Excel)
+  const aretesX=new Set(pesadas.map(p=>p.hembra));
+  const soloApp=(app||[]).filter(r=>aretesX.has(String(r.hembra).trim())&&!vistos.has(String(r.hembra).trim()+'|'+String(r.fecha).slice(0,10)));
+  window._actPes={nuevas,cambios,borrar};
+  const ord=(a,b)=>parseInt(a.hembra||a.p?.hembra||a.r?.hembra)-parseInt(b.hembra||b.p?.hembra||b.r?.hembra)||String(a.fecha||a.p?.fecha||a.r?.fecha).localeCompare(String(b.fecha||b.p?.fecha||b.r?.fecha));
+  const porMes={}; nuevas.forEach(p=>{const m=p.fecha.slice(0,7);porMes[m]=(porMes[m]||0)+1;});
+  const mesesN=['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
+  panel.innerHTML=`<div style="border:2px solid #1565c0;border-radius:10px;padding:1rem;margin-bottom:1rem">
+    <div style="display:flex;justify-content:space-between;align-items:center"><b>🔄 Pesajes de leche: Excel vs app</b><button class="btn btn-secondary btn-sm" onclick="document.getElementById('act-pesajes-panel').innerHTML=''">✕</button></div>
+    <div style="font-size:.9rem;margin:.5rem 0">
+      <div>📄 En el Excel: <b>${vistos.size}</b> pesadas de ${aretesX.size} becerras · en la app: <b>${(app||[]).length}</b></div>
+      <div>✅ Ya están igual: <b>${iguales.length}</b></div>
+      <div>➕ Faltan en la app: <b style="color:#1565c0">${nuevas.length}</b>${nuevas.length?' — '+Object.keys(porMes).sort().map(m=>`${mesesN[parseInt(m.slice(5))-1]} ${porMes[m]}`).join(' · '):''}</div>
+      <div>✏️ Con otro peso en la app: <b>${cambios.length}</b> (se corrige al del Excel)</div>
+      <div>🗑️ Duplicadas en la app: <b style="color:#c62828">${borrar.length}</b> (se borran, se queda una)</div>
+      ${soloApp.length?`<div>ℹ️ ${soloApp.length} pesadas están en la app y no en el Excel (no se tocan)</div>`:''}
+      ${omitidos.length?`<div style="font-size:.8rem;color:var(--text-muted)">Omitidos del Excel: ${omitidos.length}</div>`:''}
+    </div>
+    ${nuevas.length?`<details><summary style="cursor:pointer;font-weight:600">➕ Faltan (${nuevas.length})</summary><div class="table-wrap" style="max-height:280px;overflow:auto"><table><thead><tr><th>Becerra</th><th>Fecha</th><th>Peso</th><th>Columna</th></tr></thead><tbody>
+      ${nuevas.slice().sort(ord).map(p=>`<tr><td class="mono">${p.hembra}</td><td class="mono">${fmtFecha(p.fecha)}</td><td class="mono">${p.peso} kg</td><td style="font-size:.8rem">${escHtmlM(p.col)}</td></tr>`).join('')}</tbody></table></div></details>`:''}
+    ${cambios.length?`<details open><summary style="cursor:pointer;font-weight:600">✏️ Peso distinto (${cambios.length})</summary><div class="table-wrap" style="max-height:240px;overflow:auto"><table><thead><tr><th>Becerra</th><th>Fecha</th><th>En la app</th><th>En el Excel</th></tr></thead><tbody>
+      ${cambios.slice().sort(ord).map(c=>`<tr><td class="mono">${c.p.hembra}</td><td class="mono">${fmtFecha(c.p.fecha)}</td><td class="mono">${c.r.peso} kg</td><td class="mono" style="font-weight:600">${c.p.peso} kg</td></tr>`).join('')}</tbody></table></div></details>`:''}
+    ${borrar.length?`<details><summary style="cursor:pointer;font-weight:600">🗑️ Duplicadas (${borrar.length})</summary><div style="font-size:.85rem">${borrar.slice().sort((a,b)=>parseInt(a.r.hembra)-parseInt(b.r.hembra)).map(b=>`<span class="mono" style="margin-right:.6rem">${b.r.hembra} (${fmtFecha(String(b.r.fecha).slice(0,10))}, ${b.r.peso} kg)</span>`).join('')}</div></details>`:''}
+    ${omitidos.length?`<details><summary style="cursor:pointer;font-size:.85rem">Omitidos del Excel (${omitidos.length})</summary><div style="font-size:.8rem">${omitidos.map(escHtmlM).join('<br>')}</div></details>`:''}
+    <div style="display:flex;gap:.5rem;margin-top:.8rem;align-items:center">
+      <button class="btn btn-primary" onclick="aplicarPesajesLeche()" ${!nuevas.length&&!cambios.length&&!borrar.length?'disabled':''}>✅ Aplicar</button>
+      <span id="act-pes-info" style="font-size:.85rem;color:var(--text-muted)">${!nuevas.length&&!cambios.length&&!borrar.length?'✅ Todo coincide.':''}</span>
+    </div></div>`;
+}
+async function aplicarPesajesLeche(){
+  const st=window._actPes; if(!st) return;
+  if(!confirm(`Aplicar:\n• ${st.nuevas.length} pesadas nuevas\n• ${st.cambios.length} pesos corregidos\n• ${st.borrar.length} duplicadas borradas\n\n¿Continuar?`)) return;
+  const info=document.getElementById('act-pes-info'); info.textContent='Aplicando...';
+  const H={'apikey':SUPABASE_KEY,'Authorization':`Bearer ${SUPABASE_KEY}`,'Content-Type':'application/json','Prefer':'return=minimal'};
+  let okN=0,okC=0,okB=0; const err=[];
+  for(let i=0;i<st.nuevas.length;i+=200){
+    const lote=st.nuevas.slice(i,i+200).map(p=>({hembra:p.hembra,fecha:p.fecha,peso:p.peso}));
+    const res=await fetch(`${SUPABASE_URL}/rest/v1/pesajes_crianza`,{method:'POST',headers:H,body:JSON.stringify(lote)});
+    if(res.ok) okN+=lote.length; else err.push('Nuevas: '+(await res.text()).slice(0,150));
+  }
+  for(const c of st.cambios){
+    const res=await fetch(`${SUPABASE_URL}/rest/v1/pesajes_crianza?id=eq.${c.r.id}`,{method:'PATCH',headers:H,body:JSON.stringify({peso:c.p.peso})});
+    if(res.ok) okC++; else err.push(`${c.p.hembra}: `+(await res.text()).slice(0,80));
+  }
+  for(const b of st.borrar){
+    const res=await fetch(`${SUPABASE_URL}/rest/v1/pesajes_crianza?id=eq.${b.r.id}`,{method:'DELETE',headers:H});
+    if(res.ok) okB++; else err.push(`Borrar ${b.r.hembra}: `+(await res.text()).slice(0,80));
+  }
+  window._actPes=null;
+  document.getElementById('act-pesajes-panel').innerHTML=`<div style="border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;margin-bottom:1rem">✅ ${okN} agregadas · ${okC} corregidas · ${okB} duplicadas borradas
+    ${err.length?`<div style="color:#c62828;font-size:.82rem">❌ ${err.length} errores: ${escHtmlM(err.slice(0,3).join(' | '))}</div>`:''}
+    <button class="btn btn-secondary btn-sm" style="margin-left:.5rem" onclick="document.getElementById('act-pesajes-panel').innerHTML=''">✕</button></div>`;
+  await loadPesajes();
 }
 
 async function importPesajes(event){
