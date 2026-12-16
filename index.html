@@ -6194,13 +6194,22 @@ function onClinProtoChange(){
 function closeClinEventoModal(){ document.getElementById('clinEventoModal').classList.remove('open'); }
 
 async function subirProtocolo(eventoId, protocoloActual){
-  if(!confirm(`¿Subir al Protocolo ${protocoloActual+1}? Esto reinicia el conteo de días.`)) return;
+  const e=(window._clinEventos||[]).find(x=>x.id===eventoId);
   if(!await checkPass()){alert('Contraseña incorrecta');return;}
-  const hoy = new Date().toISOString().split('T')[0];
-  await sbClin(`clin_eventos?id=eq.${eventoId}`,'PATCH',{
-    protocolo_num: protocoloActual+1,
-    fecha_inicio: hoy
-  });
+  const hoy=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+  const f=prompt(`⬆️ Pasar ${e?e.hembra+' ':''}al Protocolo ${protocoloActual+1}\n\n¿Desde qué fecha empezó el P${protocoloActual+1}? (DD/MM/YYYY)\nEl conteo de días del protocolo empieza en esa fecha.`,isoToDDMM(hoy));
+  if(f===null) return;
+  const iso=ddmmToISO(f.trim());
+  if(!iso||!/^\d{4}-\d{2}-\d{2}$/.test(iso)||isNaN(new Date(iso+'T12:00:00'))){alert('Fecha inválida. Usa DD/MM/YYYY');return;}
+  if(iso>hoy){alert('La fecha no puede ser en el futuro.');return;}
+  if(e&&iso<e.fecha_inicio){alert('No puede ser antes del inicio del protocolo actual ('+isoToDDMM(e.fecha_inicio)+').');return;}
+  // Se guarda en el comentario cuándo empezó el protocolo anterior, para no perder el historial
+  const hist=e?`P${protocoloActual} desde ${isoToDDMM(e.fecha_inicio)}`:'';
+  const comentario=e?[e.comentario,hist].filter(Boolean).join(' | '):undefined;
+  const body={protocolo_num:protocoloActual+1, fecha_inicio:iso};
+  if(comentario!==undefined) body.comentario=comentario;
+  const res=await sbClin(`clin_eventos?id=eq.${eventoId}`,'PATCH',body);
+  if(res&&res.ok===false){alert('No se pudo guardar.');return;}
   await loadClinActivas();
 }
 
