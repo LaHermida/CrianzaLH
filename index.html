@@ -4901,7 +4901,7 @@ async function confirmImport(){
     </div>
     <div class="modal-body">
       <div class="form-grid">
-        <div class="form-group"><label>Hembra (arete) *</label><input type="text" id="clin-evento-hembra"/></div>
+        <div class="form-group"><label>Arete (becerra o macho) *</label><input type="text" id="clin-evento-hembra"/></div>
         <div class="form-group"><label>Fecha inicio *</label><input type="date" id="clin-evento-fecha"/></div>
         <div class="form-group wide"><label>Enfermedad *</label>
           <select id="clin-evento-proto" onchange="onClinProtoChange()" style="width:100%">
@@ -6062,7 +6062,7 @@ async function muerteEnTratamiento(id){
   const proto=(window._clinProtocolos||[]).find(p=>p.id===e.protocolo_id);
   if(!await checkPass()){alert('Contraseña incorrecta');return;}
   const hoy=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
-  const f=prompt(`💀 Muerte de la becerra ${e.hembra}\n\nFecha de muerte (DD/MM/YYYY):`,isoToDDMM(hoy));
+  const f=prompt(`💀 Muerte de ${esMachoDes(e.hembra)?'el macho':'la becerra'} ${e.hembra}\n\nFecha de muerte (DD/MM/YYYY):`,isoToDDMM(hoy));
   if(f===null) return;
   const iso=ddmmToISO(f.trim());
   if(!iso||!/^\d{4}-\d{2}-\d{2}$/.test(iso)||isNaN(new Date(iso+'T12:00:00'))){alert('Fecha inválida. Usa DD/MM/YYYY');return;}
@@ -6070,11 +6070,22 @@ async function muerteEnTratamiento(id){
   const causa=prompt('Causa de muerte:',proto?proto.nombre:'');
   if(causa===null) return;
   const c=(causa||proto?.nombre||'').trim();
-  if(!confirm(`¿Registrar muerte de ${e.hembra} el ${isoToDDMM(iso)}${c?' por '+c:''}?\n\nSe cierra el tratamiento y se registra la salida en Inventario.`)) return;
+  const esMacho=esMachoDes(e.hembra)||(window._clinMachos||[]).some(m=>String(m.arete)===String(e.hembra));
+  if(!confirm(`¿Registrar muerte de ${esMacho?'el macho':'la becerra'} ${e.hembra} el ${isoToDDMM(iso)}${c?' por '+c:''}?\n\nSe cierra el tratamiento y se registra ${esMacho?'la muerte en Machos':'la salida en Inventario'}.`)) return;
   // 1) cerrar tratamiento
   const r1=await sbClin(`clin_eventos?id=eq.${id}`,'PATCH',{fecha_alta:iso,comentario:'MUERTE'+(c?' · '+c:'')+(e.comentario?' | '+e.comentario:'')});
   if(!r1||!r1.ok){alert('No se pudo cerrar el tratamiento.');return;}
-  // 2) salida en inventario
+  // 2a) macho: muerte en machos_crianza (no en salidas de becerras)
+  if(esMacho){
+    const destino='MUERTE'+(c?' · '+c:'');
+    const ex=await sbFetch(`machos_crianza?arete=eq.${encodeURIComponent(e.hembra)}&select=arete`);
+    const r2=Array.isArray(ex)&&ex.length?await sbFetch(`machos_crianza?arete=eq.${encodeURIComponent(e.hembra)}`,'PATCH',{fecha_venta:iso,peso_venta:null,destino})
+      :await sbFetch('machos_crianza','POST',{arete:String(e.hembra),fecha_venta:iso,peso_venta:null,destino});
+    if(!r2.ok) alert('El tratamiento se cerró, pero no se pudo registrar la muerte en Machos:\n'+(await r2.text()).slice(0,150));
+    window._machos=null; window._vmPool=null;
+    await loadClinActivas(); return;
+  }
+  // 2b) becerra: salida en inventario
   const parto=(window._clinPartos||[]).find(p=>String(p.hembra)===String(e.hembra));
   const nac=parto?parto.fecha_parto:null;
   const edad=nac?Math.floor((new Date(iso+'T12:00:00')-new Date(nac+'T12:00:00'))/86400000):null;
