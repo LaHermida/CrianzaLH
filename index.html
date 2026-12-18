@@ -3168,6 +3168,9 @@ function renderMachos(){
     const bajaSet=new Set(bajas);
     for(let i=pesadas.length-1;i>=0;i--) if(bajaSet.has(pesadas[i].hembra)) pesadas.splice(i,1);
   }
+  // Corral actual: el del archivo de patios (machos_crianza.corral); si no hay, el de la última pesada
+  const corrM={}; (window._machos||[]).forEach(m=>{if(m.arete&&m.corral!=null) corrM[String(m.arete).trim()]=String(m.corral);});
+  animales.forEach(a=>{ if(corrM[a.hembra]) a.ult={...a.ult,corral:corrM[a.hembra]}; else if(a.ult.corral!=null) a.ult={...a.ult,corral:String(a.ult.corral)}; });
   const corrales=[...new Set(animales.map(a=>a.ult.corral).filter(Boolean))].sort((a,b)=>parseInt(a)-parseInt(b));
   sel.innerHTML='<option value="">Todos</option>'+corrales.map(c=>`<option value="${c}"${c===corralSel?' selected':''}>${c}</option>`).join('');
 
@@ -3451,7 +3454,7 @@ async function openVentaMacho(arete){
   }
   if(!window._machos) await loadMachos();
   if(!window._vmPool){ // sin render previo: arma pool con la lista de nacimientos
-    window._vmPool=(window._machos||[]).filter(m=>!m.fecha_venta).map(m=>({arete:String(m.arete),corral:'',peso:null,fecha:null}))
+    window._vmPool=(window._machos||[]).filter(m=>!m.fecha_venta).map(m=>({arete:String(m.arete),corral:m.corral!=null?String(m.corral):'',peso:null,fecha:null}))
       .sort((x,y)=>parseInt(x.arete)-parseInt(y.arete));
   }
   const pool=window._vmPool.slice();
@@ -7204,19 +7207,27 @@ async function importCorrales(event){
   const sal=window._corralesSalidas||new Set();
   const activasApp=(window._corralesPartos||[]).filter(p=>p.hembra&&/^\d+$/.test(p.hembra)&&!sal.has(String(p.hembra)));
   const enApp=new Set((window._corralesPartos||[]).map(p=>String(p.hembra)));
-  const noEnApp=aretes.filter(a=>!enApp.has(a)).sort((a,b)=>a-b);
+  const machosAct=window._corralesMachos||[];
+  const machoSet=new Set(machosAct.map(m=>String(m.arete)));
+  const aretesM=aretes.filter(a=>!enApp.has(a)&&machoSet.has(a));
+  const aretesH=aretes.filter(a=>enApp.has(a));
+  const noEnApp=aretes.filter(a=>!enApp.has(a)&&!machoSet.has(a)).sort((a,b)=>a-b);
   const fuera=activasApp.filter(p=>!mapa[String(p.hembra)]&&p.corral!=null).map(p=>String(p.hembra)).sort((a,b)=>a-b);
+  const fueraM=machosAct.filter(m=>!mapa[String(m.arete)]&&m.corral!=null).map(m=>String(m.arete)).sort((a,b)=>a-b);
+  if(aretesM.length&&window._corralesMachoCol===false){
+    alert('⚠️ El archivo trae '+aretesM.length+' machos pero falta la columna corral en Supabase.\n\nEn Supabase → SQL Editor corre una sola vez:\n\nalter table machos_crianza add column if not exists corral integer;\n\nY vuelve a subir el archivo.');return;}
   const lst=a=>a.length>20?a.slice(0,20).join(', ')+'…':a.join(', ');
-  let txt=`🏠 Actualizar corrales\n\n${aretes.length} aretes en el archivo (${new Set(Object.values(mapa)).size} corrales).`;
-  if(noEnApp.length) txt+=`\n\n⚠️ ${noEnApp.length} no están en Registro Partos como hembra: ${lst(noEnApp)}`;
-  if(fuera.length) txt+=`\n\n${fuera.length} activas en la app NO vienen en el archivo; quedarán "Sin corral": ${lst(fuera)}`;
+  let txt=`🏠 Actualizar corrales\n\n${aretes.length} aretes en el archivo (${new Set(Object.values(mapa)).size} corrales): ${aretesH.length} becerras y ${aretesM.length} machos.`;
+  if(noEnApp.length) txt+=`\n\n⚠️ ${noEnApp.length} no están en la app (ni becerra ni macho activo): ${lst(noEnApp)}`;
+  if(fuera.length) txt+=`\n\n${fuera.length} becerras activas NO vienen en el archivo; quedarán "Sin corral": ${lst(fuera)}`;
+  if(fueraM.length) txt+=`\n\n${fueraM.length} machos activos NO vienen en el archivo; quedarán "Sin corral": ${lst(fueraM)}`;
   if(!confirm(txt+'\n\n¿Continuar?')) return;
   const resumen=document.getElementById('corrales-resumen'); if(resumen) resumen.textContent='Actualizando corrales...';
-  const patch=async(lista,corral)=>{
+  const patch=async(lista,corral,tabla='partos_crianza',campo='hembra')=>{
     let n=0;
     for(let i=0;i<lista.length;i+=150){
       const chunk=lista.slice(i,i+150);
-      const res=await fetch(`${SUPABASE_URL}/rest/v1/partos_crianza?hembra=in.(${chunk.join(',')})&select=hembra`,{method:'PATCH',
+      const res=await fetch(`${SUPABASE_URL}/rest/v1/${tabla}?${campo}=in.(${chunk.join(',')})&select=${campo}`,{method:'PATCH',
         headers:{'apikey':SUPABASE_KEY,'Authorization':`Bearer ${SUPABASE_KEY}`,'Content-Type':'application/json','Prefer':'return=representation'},
         body:JSON.stringify({corral})});
       if(!res.ok) throw new Error((await res.text()).slice(0,150));
@@ -7224,14 +7235,20 @@ async function importCorrales(event){
     }
     return n;
   };
-  const porCorral={}; aretes.forEach(a=>{(porCorral[mapa[a]]=porCorral[mapa[a]]||[]).push(a);});
-  let ok=0; const err=[];
+  const porCorral={}; aretesH.forEach(a=>{(porCorral[mapa[a]]=porCorral[mapa[a]]||[]).push(a);});
+  const porCorralM={}; aretesM.forEach(a=>{(porCorralM[mapa[a]]=porCorralM[mapa[a]]||[]).push(a);});
+  let ok=0, okM=0; const err=[];
   for(const [c,lista] of Object.entries(porCorral)){
     try{ ok+=await patch(lista,parseInt(c)); }catch(e){ err.push(`Corral ${c}: ${e.message}`); }
   }
+  for(const [c,lista] of Object.entries(porCorralM)){
+    try{ okM+=await patch(lista,parseInt(c),'machos_crianza','arete'); }catch(e){ err.push(`Machos corral ${c}: ${e.message}`); }
+  }
   let limpiadas=0;
   if(fuera.length){ try{ limpiadas=await patch(fuera,null); }catch(e){ err.push('Sin corral: '+e.message); } }
-  alert(`Corrales actualizados: ${ok} registros`+(limpiadas?`\nQuedaron sin corral: ${limpiadas}`:'')+(skip?`\nRenglones sin arete/corral: ${skip}`:'')+(err.length?`\n\n❌ ${err.join('\n')}`:''));
+  if(fueraM.length){ try{ limpiadas+=await patch(fueraM,null,'machos_crianza','arete'); }catch(e){ err.push('Machos sin corral: '+e.message); } }
+  window._machos=null;
+  alert(`Corrales actualizados: ${ok} becerras`+(okM?` y ${okM} machos`:'')+(limpiadas?`\nQuedaron sin corral: ${limpiadas}`:'')+(skip?`\nRenglones sin arete/corral: ${skip}`:'')+(err.length?`\n\n❌ ${err.join('\n')}`:''));
   window._corralesPartos=null;
   await loadCorrales();
 }
@@ -7251,14 +7268,15 @@ async function compararCorrales(event){
   window._corralesPartos=null; await loadCorrales();
   const sal=window._corralesSalidas||new Set();
   const app={}; (window._corralesPartos||[]).forEach(p=>{if(p.hembra&&/^\d+$/.test(p.hembra)) app[String(p.hembra)]={corral:p.corral!=null?String(p.corral):null,salida:sal.has(String(p.hembra))};});
+  (window._corralesMachos||[]).forEach(m=>{const a=String(m.arete); if(!app[a]) app[a]={corral:m.corral!=null?String(m.corral):null,salida:false,macho:true};});
   const dif=[];
   Object.entries(mapa).forEach(([a,c])=>{
     const x=app[a];
-    if(!x) dif.push({a,arch:c,app:'—',nota:'No está en Registro Partos como hembra'});
+    if(!x) dif.push({a,arch:c,app:'—',nota:'No está en la app (ni becerra ni macho activo)'});
     else if(x.salida) dif.push({a,arch:c,app:x.corral||'—',nota:'En la app tiene salida / parida / engorda'});
-    else if(x.corral!==String(c)) dif.push({a,arch:c,app:x.corral||'Sin corral',nota:'Corral distinto'});
+    else if(x.corral!==String(c)) dif.push({a,arch:c,app:x.corral||'Sin corral',nota:x.macho?'Corral distinto (macho)':'Corral distinto'});
   });
-  Object.entries(app).forEach(([a,x])=>{ if(!x.salida&&!mapa[a]) dif.push({a,arch:'—',app:x.corral||'Sin corral',nota:'Activa en la app pero NO viene en el archivo'}); });
+  Object.entries(app).forEach(([a,x])=>{ if(!x.salida&&!mapa[a]) dif.push({a,arch:'—',app:x.corral||'Sin corral',nota:x.macho?'Macho activo pero NO viene en el archivo':'Activa en la app pero NO viene en el archivo'}); });
   dif.sort((x,y)=>parseInt(x.a)-parseInt(y.a));
   const cuenta={}; dif.forEach(d=>cuenta[d.nota]=(cuenta[d.nota]||0)+1);
   document.getElementById('corrales-comparacion').innerHTML=`<div style="border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;margin-bottom:1rem">
@@ -7276,6 +7294,12 @@ async function loadCorrales(){
     sbFetchAll('salidas_crianza?select=hembra&order=hembra.asc'),
     cargarParidas()
   ]);
+  let machos=[]; window._corralesMachoCol=true;
+  try{ const t=await fetch(`${SUPABASE_URL}/rest/v1/machos_crianza?select=corral&limit=1`,{headers:{'apikey':SUPABASE_KEY,'Authorization':`Bearer ${SUPABASE_KEY}`}});
+    if(!t.ok) window._corralesMachoCol=false; }catch(e){ window._corralesMachoCol=false; }
+  if(window._corralesMachoCol){ try{ machos=await sbFetchAll('machos_crianza?select=arete,fecha_nac,fecha_venta,destino,corral&order=arete.asc'); }catch(e){} }
+  else{ try{ const m=await sbFetchAll('machos_crianza?select=arete,fecha_nac,fecha_venta,destino&order=arete.asc'); if(Array.isArray(m)) machos=m; }catch(e){} }
+  window._corralesMachos = machos.filter(m=>m.arete&&!m.fecha_venta&&!esMuerteMacho(m));
   window._corralesPartos = partos||[];
   // Salidas + vaquillas que ya parieron (pasaron al hato)
   window._corralesSalidas = new Set([...(salidas||[]).map(s=>String(s.hembra)),...Object.keys(paridas||{})]);
@@ -7296,11 +7320,17 @@ function renderCorrales(){
     if(!corrMap[c]) corrMap[c]=[];
     corrMap[c].push(p);
   });
+  const machos=(window._corralesMachos||[]);
+  machos.forEach(m=>{
+    const c = m.corral!=null ? String(m.corral) : 'Sin corral';
+    if(!corrMap[c]) corrMap[c]=[];
+    corrMap[c].push({hembra:String(m.arete),raza:null,fecha_parto:m.fecha_nac,macho:true});
+  });
 
   const total = partos.length;
   const totalCorrales = Object.keys(corrMap).length;
   const resumen = document.getElementById('corrales-resumen');
-  if(resumen) resumen.textContent = `${total} becerras activas en ${totalCorrales} corrales`;
+  if(resumen) resumen.textContent = `${total} becerras`+(machos.length?` + ${machos.length} machos`:'')+` activos en ${totalCorrales} corrales`+(window._corralesMachoCol===false?' · ⚠️ falta columna corral en machos':'');
 
   const container = document.getElementById('corrales-container');
   if(!container) return;
@@ -7314,16 +7344,18 @@ function renderCorrales(){
   container.innerHTML = sorted.map(([corral, animales])=>{
     const btnId = 'cbtn-'+corral.replace(/[^a-z0-9]/gi,'_');
     const tblId = 'ctbl-'+corral.replace(/[^a-z0-9]/gi,'_');
-    const rows = animales.sort((a,b)=>parseInt(a.hembra)-parseInt(b.hembra)).map(p=>{
-      const nac = new Date(p.fecha_parto+'T12:00:00');
-      const dias = Math.floor((hoy-nac)/86400000);
-      const dd=String(nac.getDate()).padStart(2,'0');
-      const mm=String(nac.getMonth()+1).padStart(2,'0');
-      const yyyy=nac.getFullYear();
-      return `<tr><td class="mono" style="font-weight:600;padding:.35rem .4rem">${p.hembra}</td>`+
-        `<td class="mono">${p.raza||'—'}</td><td class="mono">${dias}d</td>`+
-        `<td class="mono">${dd}/${mm}/${yyyy}</td></tr>`;
+    const rows = animales.sort((a,b)=>(a.macho?1:0)-(b.macho?1:0)||parseInt(a.hembra)-parseInt(b.hembra)).map(p=>{
+      let dias='—', fnac='—';
+      if(p.fecha_parto){
+        const nac = new Date(p.fecha_parto+'T12:00:00');
+        dias = Math.floor((hoy-nac)/86400000)+'d';
+        fnac = `${String(nac.getDate()).padStart(2,'0')}/${String(nac.getMonth()+1).padStart(2,'0')}/${nac.getFullYear()}`;
+      }
+      return `<tr${p.macho?' style="background:#eef4fb"':''}><td class="mono" style="font-weight:600;padding:.35rem .4rem">${p.hembra}${p.macho?' 🐂':''}</td>`+
+        `<td class="mono">${p.macho?'Macho':(p.raza||'—')}</td><td class="mono">${dias}</td>`+
+        `<td class="mono">${fnac}</td></tr>`;
     }).join('');
+    const nM = animales.filter(a=>a.macho).length, nH = animales.length-nM;
     const esSinCorral = corral==='Sin corral';
     const bgHeader = esSinCorral ? '#999' : 'var(--accent)';
     return `<div style="border:1px solid var(--border);border-radius:8px;margin-bottom:.7rem">
@@ -7331,7 +7363,7 @@ function renderCorrales(){
         style="width:100%;background:${bgHeader};color:white;border:none;border-radius:6px 6px 0 0;padding:.7rem 1rem;cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-size:.9rem">
         <span style="font-weight:700">🏠 Corral ${corral}</span>
         <span style="display:flex;gap:1rem;font-size:.85rem">
-          <span>${animales.length} becerras</span><span>▼</span></span></button>
+          <span>${nH?nH+' becerras':''}${nH&&nM?' · ':''}${nM?nM+' machos':''}</span><span>▼</span></span></button>
       <div id="${tblId}" style="display:none">
         <table style="width:100%;font-size:.83rem">
           <thead><tr style="background:var(--accent);color:#fff">
