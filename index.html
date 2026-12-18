@@ -5265,7 +5265,7 @@ function renderClinActivas(){
         <td class="mono">${parto?.raza||'—'}</td>
         <td class="mono">${edad}d</td>
         <td>${proto?.nombre||'—'}</td>
-        <td class="mono" style="font-weight:600;color:#2d6a4f">P${protocoloNum}</td>
+        <td class="mono" style="font-weight:600;color:#2d6a4f">P${protocoloNum}${nombreEtapa(e.protocolo_id,protocoloNum)?`<div style="font-family:inherit;font-weight:400;font-size:.75rem">${nombreEtapa(e.protocolo_id,protocoloNum)}</div>`:''}</td>
         <td class="mono" style="white-space:nowrap">${fmtFecha(e.fecha_inicio)} <button class="btn btn-secondary btn-sm" style="padding:0 .3rem" title="Editar fecha de inicio" onclick="editarInicio(${e.id},'${e.fecha_inicio}',null)">✏️</button></td>
         <td class="mono" style="text-align:center">${diaLabel}</td>
         <td style="font-size:.82rem">${meds}</td>
@@ -5923,7 +5923,9 @@ function renderAdminProtocolos(){
           <button class="btn btn-danger btn-sm" onclick="deleteMedInline(${d.id})" style="font-size:.75rem;padding:.2rem .4rem">🗑</button>
         </div>`).join('');
       const diasVal = medsDelProto.find(d=>d.dias!=null)?.dias ?? '';
-      diasHtml += `<tr><td style="padding:.4rem .5rem;font-weight:600;vertical-align:top;width:100px">P${i}
+      const nomEt = medsDelProto.find(d=>d.nombre_etapa)?.nombre_etapa || '';
+      diasHtml += `<tr><td style="padding:.4rem .5rem;font-weight:600;vertical-align:top;width:130px">P${i} <button class="btn btn-secondary btn-sm" style="padding:0 .25rem;font-size:.7rem" title="Ponerle nombre a este protocolo" onclick="editarNombreEtapa(${p.id},${i})">✏️</button>
+          ${nomEt?`<div style="font-weight:600;font-size:.78rem;color:#2d6a4f;margin-top:.15rem">${nomEt}</div>`:''}
           <div style="font-weight:400;font-size:.72rem;margin-top:.35rem;display:flex;align-items:center;gap:.25rem;color:var(--text-muted)">
             <span>Días:</span>
             <input type="number" min="1" value="${diasVal}" id="dias-p${p.id}-${i}" style="width:46px;padding:.15rem .3rem;border:1px solid var(--border);border-radius:4px;font-size:.78rem"/>
@@ -6172,6 +6174,25 @@ async function deleteProtocolo(id){
     alert('No se pudo eliminar el protocolo:\n'+err);
     return;
   }
+  await loadClinAdmin();
+}
+
+// Nombre de cada protocolo (P1, P2, ...) dentro de una enfermedad. Se guarda en clin_protocolo_dias.nombre_etapa
+function nombreEtapa(protocolo_id,num){
+  const d=(window._clinProtocoloDias||[]).find(x=>x.protocolo_id===protocolo_id&&(x.protocolo_num||x.dia)===num&&x.nombre_etapa);
+  return d?d.nombre_etapa:'';
+}
+async function editarNombreEtapa(protocolo_id,num){
+  const enf=((window._clinProtocolos||[]).find(x=>x.id===protocolo_id)||{}).nombre||'';
+  if(!await checkPass()){alert('Contraseña incorrecta');return;}
+  const n=prompt(`✏️ Nombre del P${num} de ${enf}\n(ej. "Draxxin + Meloxicam"). Déjalo vacío para quitar el nombre:`,nombreEtapa(protocolo_id,num));
+  if(n===null) return;
+  const res=await sbClin(`clin_protocolo_dias?protocolo_id=eq.${protocolo_id}&protocolo_num=eq.${num}`,'PATCH',{nombre_etapa:n.trim()||null});
+  if(!res||!res.ok){
+    const t=res?await res.text():'';
+    if(/nombre_etapa/i.test(t)) alert('⚠️ Falta la columna en Supabase.\n\nEn el proyecto de CLÍNICA (glxbmcwpxlgqxudovsdj) → SQL Editor corre una sola vez:\n\nalter table clin_protocolo_dias add column if not exists nombre_etapa text;');
+    else alert('No se pudo guardar:\n'+t.slice(0,200));
+    return;}
   await loadClinAdmin();
 }
 
