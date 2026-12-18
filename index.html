@@ -5937,7 +5937,7 @@ function renderAdminProtocolos(){
     }
     return `<div style="border:1px solid var(--border);border-radius:8px;padding:1rem;margin-bottom:1rem;max-width:700px;${inactivo?'opacity:.55;background:#f5f5f5':''}">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.5rem">
-        <strong style="font-size:1rem">${p.nombre}${inactivo?' <span style="font-size:.75rem;font-weight:400;color:var(--text-muted)">(inactivo)</span>':''}</strong>
+        <strong style="font-size:1rem">${p.nombre} <button class="btn btn-secondary btn-sm" style="padding:0 .3rem;font-size:.75rem" title="Editar nombre y descripción" onclick="editarProtocolo(${p.id})">✏️</button>${inactivo?' <span style="font-size:.75rem;font-weight:400;color:var(--text-muted)">(inactivo)</span>':''}</strong>
         <div style="display:flex;gap:.5rem">
           ${inactivo
             ? `<button class="btn btn-secondary btn-sm" onclick="reactivarProtocolo(${p.id})">↩️ Reactivar</button>`
@@ -6172,6 +6172,22 @@ async function deleteProtocolo(id){
     alert('No se pudo eliminar el protocolo:\n'+err);
     return;
   }
+  await loadClinAdmin();
+}
+
+async function editarProtocolo(id){
+  const p=(window._clinProtocolos||[]).find(x=>x.id===id); if(!p) return;
+  if(!await checkPass()){alert('Contraseña incorrecta');return;}
+  const nombre=prompt('✏️ Nombre del protocolo / enfermedad:',p.nombre||'');
+  if(nombre===null) return;
+  const n=nombre.trim(); if(!n){alert('El nombre no puede quedar vacío.');return;}
+  const sinAc=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();
+  const dup=(window._clinProtocolos||[]).find(x=>x.id!==id&&sinAc(x.nombre)===sinAc(n));
+  if(dup&&!confirm(`⚠️ Ya existe otro protocolo llamado "${dup.nombre}"${dup.activo===false?' (inactivo)':''}.\nTener dos con el mismo nombre puede hacer que el import mande casos al equivocado.\n\n¿Guardar de todos modos?`)) return;
+  const desc=prompt('Descripción (opcional):',p.descripcion||'');
+  if(desc===null) return;
+  const res=await sbClin(`clin_protocolos?id=eq.${id}`,'PATCH',{nombre:n,descripcion:desc.trim()||null});
+  if(!res||!res.ok){alert('No se pudo guardar:\n'+(res?await res.text():''));return;}
   await loadClinAdmin();
 }
 
