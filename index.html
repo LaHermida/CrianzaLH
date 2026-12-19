@@ -827,6 +827,7 @@
         <span>📊 En Tratamiento Activo</span>
         <span style="display:flex;gap:.4rem;align-items:center;flex-wrap:wrap">
           <select id="clin-print-area" style="padding:.3rem .5rem;border-radius:6px;border:1px solid var(--border);font-size:.85rem"><option value="21">Jaulas (21)</option><option value="20">Máquina (20)</option></select>
+          <select id="clin-print-dia" style="padding:.3rem .5rem;border-radius:6px;border:1px solid var(--border);font-size:.85rem"><option value="0">Hoy</option><option value="1">Mañana</option><option value="2">Pasado mañana</option><option value="0,1">Hoy y mañana</option><option value="0,1,2">Hoy, mañana y pasado</option></select>
           <button class="btn btn-secondary btn-sm" onclick="imprimirHojaClinica()">🖨️ Hoja diaria</button>
           <button class="btn btn-primary btn-sm" onclick="altaMasiva()">✅ Alta Seleccionadas</button>
         </span>
@@ -5333,7 +5334,8 @@ function llenarAreasImpresion(conTrat){
 function imprimirHojaClinica(){
   const area=document.getElementById('clin-print-area').value;
   const esc=x=>String(x??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  const hoy=new Date(); const hoyF=new Date(hoy.getFullYear(),hoy.getMonth(),hoy.getDate());
+  const offs=(document.getElementById('clin-print-dia')?.value||'0').split(',').map(Number);
+  const ahora=new Date();
   const partoMap={};
   (window._clinPartos||[]).forEach(p=>{ if(p.hembra) partoMap[p.hembra]=p; });
   (window._clinMachos||[]).forEach(m=>{ const a=String(m.arete); if(!partoMap[a]) partoMap[a]={hembra:a,raza:'Macho',fecha_parto:m.fecha_nac,corral:m.corral}; else if(partoMap[a].corral==null&&m.corral!=null) partoMap[a].corral=m.corral; });
@@ -5342,6 +5344,8 @@ function imprimirHojaClinica(){
   const corrDe=e=>{const p=partoMap[e.hembra]; return p&&p.corral!=null?String(p.corral):'';};
   const activas=(window._clinEventos||[]).filter(e=>!e.fecha_alta&&(area==='*'||corrDe(e)===area))
     .sort((a,b)=>(area==='*'?corrDe(a).localeCompare(corrDe(b)):0)||(protoMap[a.protocolo_id]?.nombre||'').localeCompare(protoMap[b.protocolo_id]?.nombre||'')||parseInt(a.hembra)-parseInt(b.hembra));
+  const hoja=(off,ultima)=>{
+  const hoyF=new Date(ahora.getFullYear(),ahora.getMonth(),ahora.getDate()+off); const hoy=new Date(hoyF.getTime()+12*3600000);
   const filas=activas.map(e=>{
     const p=partoMap[e.hembra], proto=protoMap[e.protocolo_id]||{}, num=e.protocolo_num||1;
     const ds=dias.filter(d=>d.protocolo_id===e.protocolo_id&&(d.protocolo_num||d.dia)===num);
@@ -5353,13 +5357,23 @@ function imprimirHojaClinica(){
     const term=dia>N;
     return `<tr${term?' class="term"':''}>${area==='*'?`<td>${esc(nomAreaClin(corrDe(e)))}</td>`:''}<td class="ar">${esc(e.hembra)}${p&&p.raza==='Macho'?' ♂':''}</td><td>${edad}</td>
       <td>${esc(proto.nombre||'—')}</td><td class="c">P${num}${etapa?'<div class="sm">'+esc(etapa)+'</div>':''}</td>
-      <td class="c">${term?'<b>Completado</b><div class="sm">¿alta o subir?</div>':dia+' / '+N}</td><td>${meds}</td>
+      <td class="c">${term?'<b>Completado</b><div class="sm">¿alta o subir?</div>':dia<1?'Empieza<br>después':dia+' / '+N}</td><td>${meds}</td>
       <td class="chk"></td><td class="obs">${esc(e.comentario||'')}</td></tr>`;
   }).join('');
   const nNuevas=Math.max(12,24-activas.length);
   const vacias=Array.from({length:nNuevas},()=>`<tr><td></td><td></td><td></td><td></td><td></td><td></td></tr>`).join('');
   const fecha=hoy.toLocaleDateString('es-MX',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
-  const html=`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Tratamientos ${esc(nomAreaClin(area))} ${hoy.toISOString().slice(0,10)}</title><style>
+  const etq=off===0?'Hoy':off===1?'Mañana':'Pasado mañana';
+  return `<div class="hoja"${ultima?'':' style="page-break-after:always"'}>
+  <h1>🏥 Tratamientos del día · ${esc(nomAreaClin(area))}</h1>
+  <div class="sub"><span><b>${etq}</b> · ${fecha}${off?' · <i>impresa por adelantado</i>':''}</span><span>${activas.length} en tratamiento · Dosis para becerras de menos de 30 días</span></div>
+  <table><thead><tr>${area==='*'?'<th>Área</th>':''}<th>Arete</th><th>Edad</th><th>Enfermedad</th><th>Prot.</th><th>Día</th><th>Aplicar (medicamento · dosis · vía)</th><th>✓ Aplicado</th><th>Notas</th></tr></thead>
+  <tbody>${filas||`<tr><td colspan="${area==='*'?9:8}" style="text-align:center;padding:8px">Sin animales en tratamiento en esta área.</td></tr>`}</tbody></table>
+  <h2>➕ Nuevas (casos del día)</h2>
+  <table class="nuevas"><thead><tr><th style="width:55px">Arete</th><th style="width:80px">Enfermedad</th><th style="width:35px">Prot.</th><th>Qué se le aplicó (medicamento · dosis · vía)</th><th style="width:55px">Temp.</th><th style="width:90px">Quién / notas</th></tr></thead><tbody>${vacias}</tbody></table>
+  <div class="firma">Responsable: ______________________________ &nbsp;&nbsp; Revisó: ______________________________</div></div>`;
+  };
+  const html=`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Tratamientos ${esc(nomAreaClin(area))} ${ahora.toLocaleDateString('es-MX')}</title><style>
     @page{size:letter;margin:9mm}
     body{font-family:Arial,Helvetica,sans-serif;font-size:9px;color:#000;margin:0}
     h1{font-size:14px;margin:0 0 2px} .sub{font-size:10px;margin-bottom:6px;display:flex;justify-content:space-between}
@@ -5371,13 +5385,7 @@ function imprimirHojaClinica(){
     @media print{.noprint{display:none} tr.term td{-webkit-print-color-adjust:exact;print-color-adjust:exact} th{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
   </style></head><body>
   <div class="noprint" style="padding:6px;background:#2d6a4f;color:#fff;margin-bottom:6px">Vista previa · <button onclick="window.print()">🖨️ Imprimir</button></div>
-  <h1>🏥 Tratamientos del día · ${esc(nomAreaClin(area))}</h1>
-  <div class="sub"><span>${fecha}</span><span>${activas.length} en tratamiento · Dosis para becerras de menos de 30 días</span></div>
-  <table><thead><tr>${area==='*'?'<th>Área</th>':''}<th>Arete</th><th>Edad</th><th>Enfermedad</th><th>Prot.</th><th>Día</th><th>Aplicar (medicamento · dosis · vía)</th><th>✓ Aplicado</th><th>Notas</th></tr></thead>
-  <tbody>${filas||`<tr><td colspan="${area==='*'?9:8}" style="text-align:center;padding:8px">Sin animales en tratamiento en esta área.</td></tr>`}</tbody></table>
-  <h2>➕ Nuevas (casos de hoy)</h2>
-  <table class="nuevas"><thead><tr><th style="width:55px">Arete</th><th style="width:80px">Enfermedad</th><th style="width:35px">Prot.</th><th>Qué se le aplicó (medicamento · dosis · vía)</th><th style="width:55px">Temp.</th><th style="width:90px">Quién / notas</th></tr></thead><tbody>${vacias}</tbody></table>
-  <div class="firma">Responsable: ______________________________ &nbsp;&nbsp; Revisó: ______________________________</div>
+  ${offs.map((o,i)=>hoja(o,i===offs.length-1)).join('')}
   <script>setTimeout(()=>window.print(),400)<\/script></body></html>`;
   const w=window.open('','_blank');
   if(!w){alert('El navegador bloqueó la ventana. Permite ventanas emergentes para CrianzaLH e intenta otra vez.');return;}
