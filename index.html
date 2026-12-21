@@ -723,11 +723,12 @@
           <thead>
             <tr>
               <th>Etapa</th>
-              <th>Iniciaron</th>
-              <th>Salidas</th>
+              <th title="Solo las que ya llegaron a la edad de la etapa">Iniciaron</th>
+              <th title="Activas que hoy están en esta etapa">Hoy en la etapa</th>
+              <th title="Salidas / las que iniciaron la etapa">Salidas</th>
             </tr>
           </thead>
-          <tbody id="inv-etapa-body"><tr><td colspan="3" class="empty">Cargando...</td></tr></tbody>
+          <tbody id="inv-etapa-body"><tr><td colspan="4" class="empty">Cargando...</td></tr></tbody>
         </table>
       </div>
 
@@ -3787,17 +3788,28 @@ function renderInventario(partos, salidas){
   salidasFiltradas.forEach(s=>{ if(s.hembra) salidaEdadMap[s.hembra]=s.edad_dias||0; });
 
   const etapaBody=document.getElementById('inv-etapa-body');
-  let acumuladaSalidas=0;
+  // Hasta qué etapa llegó cada hembra: salida → etapa en que salió; parida → todas; activa → etapa por su edad de hoy.
+  // "Iniciaron" cuenta solo las que ya llegaron a la etapa (las que todavía no tienen la edad no cuentan).
+  const idxNombre={}; etapasDef.forEach((e,i)=>idxNombre[e.nombre]=i);
+  const ultimo=etapasDef.length-1;
+  const llego=[], hoyEn=etapasDef.map(()=>0);
+  hembras.forEach(p=>{
+    const sal=salidaMap[p.hembra]; let k;
+    if(sal&&hembraSet.has(sal.hembra)){ const n=etapaDe(sal); k=idxNombre[n]; if(k==null){ const e=etapaObj(edadSalida(sal)); k=e?idxNombre[e.nombre]:0; } }
+    else if(esParida(p.hembra)) k=ultimo;
+    else { const d=Math.floor((hoy-new Date(p.fecha_parto+'T12:00:00'))/86400000); const e=etapaObj(Math.max(0,d)); k=e?idxNombre[e.nombre]:0; hoyEn[k]++; }
+    llego.push(k);
+  });
   etapaBody.innerHTML=etapasDef.map((etapa,idx)=>{
-    const iniciaronN = totalNacidas - acumuladaSalidas;
+    const iniciaronN = llego.filter(k=>k>=idx).length;
     const todasSalidasEtapa=salidasFiltradas.filter(s=>etapaDe(s)===etapa.nombre).length;
-    acumuladaSalidas+=todasSalidasEtapa+ventasVaq.filter(s=>etapaDe(s)===etapa.nombre).length;
     const pct=iniciaronN?Math.round(todasSalidasEtapa/iniciaronN*100):0;
     const pctClass=pct>=15?'gdp-bad':pct>=8?'gdp-warn':'gdp-ok';
 
     return `<tr>
       <td>${etapa.nombre}</td>
       <td class="mono">${iniciaronN}</td>
+      <td class="mono">${hoyEn[idx]}</td>
       <td class="mono ${pctClass}" style="font-weight:600">${todasSalidasEtapa} (${pct}%)</td>
     </tr>`;
   }).join('');
