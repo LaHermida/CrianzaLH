@@ -4342,17 +4342,21 @@ async function actualizarPartosMes(event){
   let cola=construirColaPartos(await leerPartosArchivo(file));
   if(!cola.length){panel.innerHTML='';alert('No encontré partos en el archivo.');return;}
   // Desde qué fecha actualizar (lo anterior no se toca)
-  const f0=cola.map(r=>r.fecha_parto).sort()[0];
+  const f0=(cola.filter(r=>!esComprada(r)).map(r=>r.fecha_parto).sort()[0])||cola.map(r=>r.fecha_parto).sort()[0];
   const resp=prompt('¿Desde qué fecha actualizar? (DD/MM/YYYY)\nLo anterior a esa fecha no se toca.',isoToDDMM(f0));
   if(resp===null){panel.innerHTML='';return;}
   const desdeU=ddmmToISO(resp.trim())||f0;
   const raras=cola.filter(r=>r.fecha_parto<desdeU&&r.fecha_parto.slice(0,4)!==desdeU.slice(0,4));
   if(raras.length) alert(`⚠️ ${raras.length} parto(s) con año distinto (ej. ${isoToDDMM(raras[0].fecha_parto)}). Se omiten: corrige la fecha en el Excel.`);
-  cola=cola.filter(r=>r.fecha_parto>=desdeU);
+  cola=cola.filter(r=>r.fecha_parto>=desdeU||esComprada(r));   // compradas (DESLAC) entran aunque su fecha sea anterior
   if(!cola.length){panel.innerHTML='';alert('No hay partos desde esa fecha.');return;}
-  const fechas=cola.map(r=>r.fecha_parto).sort();
+  const fechas=(cola.filter(r=>!esComprada(r)).length?cola.filter(r=>!esComprada(r)):cola).map(r=>r.fecha_parto).sort();
   const desde=fechas[0], hasta=fechas[fechas.length-1];
   const app=await sbFetchAll(`partos_crianza?fecha_parto=gte.${desde}&fecha_parto=lte.${hasta}&order=fecha_parto.asc,id.asc`);
+  const arCompr=cola.filter(r=>esComprada(r)&&/^\d+$/.test(String(r.hembra||''))).map(r=>r.hembra);
+  if(arCompr.length){ const ya=new Set((app||[]).map(r=>r.id));
+    const ex=await sbFetchAll(`partos_crianza?hembra=in.(${arCompr.join(',')})&order=id.asc`);
+    (ex||[]).forEach(r=>{ if(!ya.has(r.id)){ r.__fuera=true; app.push(r);} }); }
   const porClave={}; (app||[]).forEach(r=>{(porClave[claveParto(r)]=porClave[claveParto(r)]||[]).push(r);});
   const usados=new Set(), cambios=[], nuevos=[];
   cola.forEach(f=>{
@@ -4371,7 +4375,7 @@ async function actualizarPartosMes(event){
     });
     if(Object.keys(dif).length) cambios.push({id:a.id,r:a,f,dif});
   });
-  const sobran=(app||[]).filter(r=>!usados.has(r.id)&&!esComprada(r));
+  const sobran=(app||[]).filter(r=>!usados.has(r.id)&&!esComprada(r)&&!r.__fuera);
   const dups=sobran.filter(r=>(porClave[claveParto(r)]||[]).some(x=>usados.has(x.id)));
   window._actPartos={cambios,nuevos,sobran,dups,cola};
   const ident=r=>/^\d+$/.test(String(r.hembra||''))?r.hembra:`${r.sexo==='M'?'Macho':r.hembra||'—'} · madre ${r.madre_vaca||r.madre_vaquilla||'?'}`;
@@ -4802,7 +4806,7 @@ function mapPartoRowFromExcel(row, isTwinSecond=false){
 
   // Detect special cases
   const es_mta    = hembra_raw.toUpperCase().includes('MTA');
-  const es_mto    = macho_raw.toUpperCase().includes('MTO') || hembra_raw.toUpperCase().includes('MTO');
+  const es_mto    = macho_raw.toUpperCase().includes('MTO') || macho_raw.toUpperCase().includes('MTA') || hembra_raw.toUpperCase().includes('MTO');
   // Macho de carne: arete 20000+ en la columna de macho (o por error en la de hembra)
   const areteCarne = (macho_raw.match(/\b(2\d{4})\b/)||[])[1] || (/^\s*2\d{4}\s*$/.test(hembra_raw)?hembra_raw.trim():null);
   const es_aborto = !areteCarne && (hembra_raw.toUpperCase().includes('ABORTO') || macho_raw.toUpperCase().includes('ABORTO') ||
@@ -4851,7 +4855,7 @@ function mapPartoRowFromExcel(row, isTwinSecond=false){
 
   return {
     fecha_parto:    parseDateFlex(gRaw(0)),
-    madre_vaca:     toStr(g(1)),
+    madre_vaca:     toStr(g(1)) || (!toStr(g(2)) && toStr(g(16)) && /deslac|compra/i.test(String(g(16))) ? String(g(16)).trim().toUpperCase() : null),
     madre_vaquilla: (toStr(g(1))&&toStr(g(2))&&(!/\d/.test(String(g(2)))||String(g(2)).trim()===String(g(1)).trim()))?null:toStr(g(2)),
     hembra, sexo,
     raza:           toStr(g(5)),
