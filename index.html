@@ -732,6 +732,14 @@
         </table>
       </div>
 
+      <!-- Salidas por refractometría y por día/noche -->
+      <div class="kpi-group-label">🧪 Salidas y muertes por refractometría y por turno de parto</div>
+      <div style="display:flex;gap:1rem;flex-wrap:wrap;margin-bottom:1.5rem">
+        <div class="table-wrap" style="flex:1;min-width:340px"><table><thead><tr><th>Refractometría (°Brix)</th><th>Nacidas</th><th>Salidas</th><th>Muertes</th><th title="Muertes en los primeros 30 días">Muertes ≤30d</th></tr></thead><tbody id="inv-refrac-body"></tbody></table></div>
+        <div class="table-wrap" style="flex:1;min-width:340px"><table><thead><tr><th>Turno de parto</th><th>Nacidas</th><th>Salidas</th><th>Muertes</th><th title="Muertes en los primeros 30 días">Muertes ≤30d</th></tr></thead><tbody id="inv-dn-body"></tbody></table></div>
+      </div>
+      <div style="font-size:.78rem;color:var(--text-muted);margin:-1.1rem 0 1.5rem">Rangos de refractometría en suero (transferencia de inmunidad): Excelente ≥9.4 · Buena 8.9–9.3 · Regular 8.1–8.8 · Pobre &lt;8.1. Salidas = muertes + descartes (sin ventas de vaquilla). Los % son sobre las nacidas de cada grupo.</div>
+
       <!-- Listado becerras activas -->
       <div class="kpi-group-label" style="display:flex;align-items:center;justify-content:space-between">
         <span>🐮 Becerras Activas en Hato</span>
@@ -3813,6 +3821,24 @@ function renderInventario(partos, salidas){
       <td class="mono ${pctClass}" style="font-weight:600">${todasSalidasEtapa} (${pct}%)</td>
     </tr>`;
   }).join('');
+
+  // Salidas / muertes por refractometría y por día-noche
+  const esMuerteSal=s=>/^muert/i.test(s.motivo||'');
+  const salDe=h=>{const x=salidaMap[h]; return x&&!esVentaVaq(x)?x:null;};
+  const grupoTabla=(bodyId,grupos,clasif)=>{
+    const acc={}; grupos.forEach(g=>acc[g]={n:0,sal:0,mu:0,mu30:0});
+    hembras.forEach(p=>{ const g=clasif(p); if(!acc[g]) return; const a=acc[g]; a.n++;
+      const x=salDe(p.hembra); if(!x) return; a.sal++; if(esMuerteSal(x)){ a.mu++; const e=edadSalida(x); if(e!=null&&e<=30) a.mu30++; } });
+    const pc=(v,n)=>n?` <span style="color:var(--text-muted)">(${(v/n*100).toFixed(1)}%)</span>`:'';
+    const el=document.getElementById(bodyId); if(!el) return;
+    el.innerHTML=grupos.map(g=>{const a=acc[g]; return `<tr><td>${g}</td><td class="mono">${a.n}</td><td class="mono">${a.sal}${pc(a.sal,a.n)}</td><td class="mono" style="font-weight:600">${a.mu}${pc(a.mu,a.n)}</td><td class="mono">${a.mu30}${pc(a.mu30,a.n)}</td></tr>`;}).join('');
+  };
+  grupoTabla('inv-refrac-body',['Excelente (≥9.4)','Buena (8.9–9.3)','Regular (8.1–8.8)','Pobre (<8.1)','Sin dato'],p=>{
+    const v=parseFloat(String(p.o1_refrac??'').replace(',','.'));
+    if(isNaN(v)||v<=0) return 'Sin dato';
+    return v>=9.4?'Excelente (≥9.4)':v>=8.9?'Buena (8.9–9.3)':v>=8.1?'Regular (8.1–8.8)':'Pobre (<8.1)';});
+  grupoTabla('inv-dn-body',['Día','Noche','Sin dato'],p=>{
+    const t=String(p.dia_noche||'').toLowerCase(); return /noch/.test(t)?'Noche':/d[ií]a/.test(t)?'Día':'Sin dato';});
 
   // Lote table
   const loteBody=document.getElementById('inv-lote-body');
