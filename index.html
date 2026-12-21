@@ -2264,6 +2264,7 @@ async function saveParto(){
   try{
     if(editingId) await sbFetch(`partos_crianza?id=eq.${editingId}`,'PATCH',payload);
     else await sbFetch('partos_crianza','POST',payload);
+    if(esMachoCarne(payload)) await sincronizarMachosCarne([payload]);
     closeModal(); await loadPartos();
   }catch(e){alert('Error al guardar.');}
   btn.innerHTML='Guardar';btn.disabled=false;
@@ -4305,6 +4306,34 @@ function valIgual(a,b){
   if(/^\d{1,2}:\d{2}/.test(sa)&&/^\d{1,2}:\d{2}/.test(sb)){sa=sa.slice(0,5).padStart(5,'0');sb=sb.slice(0,5).padStart(5,'0');}
   return sa.toLowerCase()===sb.toLowerCase();
 }
+// Machos de carne (arete 20000+) que vienen en partos → se dan de alta en Desarrollo Machos (machos_crianza).
+// Solo agrega los que falten y rellena fecha/peso al nacer si están vacíos; nunca toca ventas ni muertes.
+async function sincronizarMachosCarne(regs){
+  const carne={}; (regs||[]).filter(esMachoCarne).forEach(r=>{carne[String(r.hembra).trim()]=r;});
+  const aretes=Object.keys(carne); if(!aretes.length) return {txt:''};
+  let prev=[];
+  try{ prev=await sbFetchAll('machos_crianza?select=arete,fecha_nac,peso_nac&order=arete.asc'); }catch(e){}
+  if(!Array.isArray(prev)) prev=[];
+  const pm={}; prev.forEach(m=>pm[String(m.arete).trim()]=m);
+  const nuevos=[], completar=[];
+  aretes.forEach(a=>{ const r=carne[a], m=pm[a];
+    if(!m) nuevos.push({arete:a,fecha_nac:r.fecha_parto,peso_nac:r.peso_nacer??null});
+    else{ const b={}; if(!m.fecha_nac&&r.fecha_parto) b.fecha_nac=r.fecha_parto; if(m.peso_nac==null&&r.peso_nacer!=null) b.peso_nac=r.peso_nacer; if(Object.keys(b).length) completar.push([a,b]); } });
+  let okN=0, okC=0, err='';
+  if(nuevos.length){
+    let res=await sbFetch('machos_crianza','POST',nuevos);
+    if(!res.ok){ const t=await res.text();
+      if(/peso_nac/i.test(t)){ res=await sbFetch('machos_crianza','POST',nuevos.map(({peso_nac,...x})=>x)); if(!res.ok) err=(await res.text()).slice(0,120); else okN=nuevos.length; }
+      else err=t.slice(0,120); }
+    else okN=nuevos.length;
+  }
+  for(const [a,b] of completar){ const r=await sbFetch(`machos_crianza?arete=eq.${encodeURIComponent(a)}`,'PATCH',b); if(r.ok) okC++; }
+  window._machos=null;
+  const txt=[okN?`${okN} dados de alta en Machos`:'', okC?`${okC} completados`:'', err?'error: '+err:''].filter(Boolean).join(' · ')
+    || `${aretes.length} ya estaban en Machos`;
+  return {txt};
+}
+
 async function actualizarPartosMes(event){
   const file=event.target.files[0]; if(!file) return; event.target.value='';
   if(!await checkPass()){alert('Contraseña incorrecta');return;}
@@ -4344,7 +4373,7 @@ async function actualizarPartosMes(event){
   });
   const sobran=(app||[]).filter(r=>!usados.has(r.id)&&!esComprada(r));
   const dups=sobran.filter(r=>(porClave[claveParto(r)]||[]).some(x=>usados.has(x.id)));
-  window._actPartos={cambios,nuevos,sobran,dups};
+  window._actPartos={cambios,nuevos,sobran,dups,cola};
   const ident=r=>/^\d+$/.test(String(r.hembra||''))?r.hembra:`${r.sexo==='M'?'Macho':r.hembra||'—'} · madre ${r.madre_vaca||r.madre_vaquilla||'?'}`;
   const ord=(a,b)=>(parseInt(a.r?.hembra??a.hembra)||1e9)-(parseInt(b.r?.hembra??b.hembra)||1e9)||String((a.r||a).fecha_parto).localeCompare(String((b.r||b).fecha_parto));
   const fmtV=v=>v===null||v===undefined||v===''?'<span style="color:var(--text-muted)">vacío</span>':v===true?'Sí':v===false?'No':escHtmlM(String(v));
@@ -4391,9 +4420,10 @@ async function aplicarActualizacionPartos(){
     const res=await fetch(`${SUPABASE_URL}/rest/v1/partos_crianza?id=eq.${id}`,{method:'DELETE',headers:H});
     if(res.ok) okB++; else err.push(`Borrar ${id}: `+(await res.text()).slice(0,80));
   }
+  const mc=await sincronizarMachosCarne(st.cola||[]);
   window._actPartos=null;
   document.getElementById('act-partos-panel').innerHTML=`<div style="border:1px solid var(--border);border-radius:8px;padding:.8rem 1rem;margin-bottom:1rem">
-    ✅ ${okC} corregidos · ${okN} agregados · ${okB} borrados${err.length?`<div style="color:#c62828;font-size:.82rem;margin-top:.3rem">❌ ${err.length} errores: ${escHtmlM(err.slice(0,3).join(' | '))}</div>`:''}
+    ✅ ${okC} corregidos · ${okN} agregados · ${okB} borrados${mc.txt?' · 🐂 '+mc.txt:''}${err.length?`<div style="color:#c62828;font-size:.82rem;margin-top:.3rem">❌ ${err.length} errores: ${escHtmlM(err.slice(0,3).join(' | '))}</div>`:''}
     <button class="btn btn-secondary btn-sm" style="margin-left:.5rem" onclick="document.getElementById('act-partos-panel').innerHTML=''">✕</button></div>`;
   await loadPartos();
 }
@@ -4900,7 +4930,10 @@ async function confirmImport(){
   btn.innerHTML='Importar';btn.disabled=false;
   if(errors>0) alert('⚠️ '+inserted+' importados, '+errors+' con error. Revisa consola (F12).'+(importQueue.some(r=>r.c1_bolsa||r.c2_bolsa)?'\n\nSi los errores son de partos con BOLSA:\n'+FALTA_BOLSA_MSG:''));
   else alert('✅ '+inserted+' registros importados correctamente.');
-  if(importType==='partos'){await loadPartos();}
+  if(importType==='partos'){
+    const mc=await sincronizarMachosCarne(importQueue);
+    if(mc.txt) alert('🐂 Machos de carne: '+mc.txt);
+    await loadPartos();}
   else await loadPesajes();
 }
 </script>
