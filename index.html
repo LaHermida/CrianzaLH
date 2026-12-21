@@ -1625,7 +1625,8 @@ function computePartoKPIs(data){
   const abortos=data.filter(r=>r.sexo==='A').length;
   // Hembras vivas = sexo H + arete numérico (excluye MTA, vendidas al nacer, cuatas, etc.)
   const vivas=data.filter(r=>r.sexo==='H'&&r.hembra&&/^\d+$/.test(String(r.hembra).trim())).length;
-  const vendidasNacer=data.filter(r=>r.sexo==='H'&&r.hembra&&!/^\d+$/.test(String(r.hembra).trim())&&r.hembra!=='MTA'&&r.hembra!=='ABORTO').length;
+  const vendidasNacer=data.filter(r=>r.sexo==='H'&&r.hembra&&!/^\d+$/.test(String(r.hembra).trim())&&r.hembra!=='MTA'&&r.hembra!=='ABORTO'&&!esHembraCarne(r)).length;
+  const hembrasCarne=data.filter(esHembraCarne).length;
   const partosDenom=data.filter(r=>r.sexo!=='A').length;
   const dificiles=data.filter(r=>r.dificultad&&r.dificultad.toLowerCase()!=='normal').length;
   const noche=data.filter(r=>r.dia_noche==='Noche').length;
@@ -1636,7 +1637,7 @@ function computePartoKPIs(data){
   const retoH=data.filter(r=>r.dias_reto!=null&&r.raza==='H').map(r=>r.dias_reto);
   const retoJ=data.filter(r=>r.dias_reto!=null&&r.raza==='J').map(r=>r.dias_reto);
   return {
-    total,hembras,machos,machosCarne,machosNorm,mtas,mtos,abortos,vivas,vendidasNacer,partosDenom,dificiles,noche,
+    total,hembras,hembrasCarne,machos,machosCarne,machosNorm,mtas,mtos,abortos,vivas,vendidasNacer,partosDenom,dificiles,noche,
     avgGest:avg(gest), minGest:gest.length?Math.min(...gest):null, maxGest:gest.length?Math.max(...gest):null,
     avgReto:avg(reto), minReto:reto.length?Math.min(...reto):null, maxReto:reto.length?Math.max(...reto):null,
     avgGestH:avg(gestH), minGestH:gestH.length?Math.min(...gestH):null, maxGestH:gestH.length?Math.max(...gestH):null,
@@ -1665,6 +1666,7 @@ function renderDashPartos(fd){
     kpiCard('Hembras', kA.hembras, kB.hembras, `${kA.total?Math.round(kA.hembras/kA.total*100):0}%`, compare?`${kB.total?Math.round(kB.hembras/kB.total*100):0}%`:'', compare)+
     kpiCard('Machos normales', kA.machosNorm, kB.machosNorm, `de ${kA.machos} machos`, compare?`de ${kB.machos} machos`:'', compare)+
     kpiCard('Machos de carne', kA.machosCarne, kB.machosCarne, 'arete 20000+', compare?'arete 20000+':'', compare)+
+    kpiCard('Hembras de carne', kA.hembrasCarne, kB.hembrasCarne, 'arete 20000+, van a engorda', compare?'arete 20000+':'', compare)+
     kpiCard('Difíciles', `${kA.dificiles} (${kA.total?Math.round(kA.dificiles/kA.total*100):0}%)`, compare?`${kB.dificiles} (${kB.total?Math.round(kB.dificiles/kB.total*100):0}%)`:'—', 'incl. Distocia', '', compare)+
     kpiCard('Noche', kA.noche, kB.noche, '', '', compare)+
     kpiCard('Días Gestación', fmtN(kA.avgGest,0), fmtN(kB.avgGest,0), `min ${fmtN(kA.minGest,0)} / max ${fmtN(kA.maxGest,0)}`, compare?`min ${fmtN(kB.minGest,0)} / max ${fmtN(kB.maxGest,0)}`:'', compare)+
@@ -1689,7 +1691,7 @@ function renderDashPartos(fd){
     mkChart('ch-dp-mes','bar',mA,[{label:'Partos',data:countA,backgroundColor:'rgba(45,106,79,.7)'}]);
   }
 
-  mkChart('ch-dp-sexo','doughnut',['Hembras','Machos normales','Machos de carne'],[{data:[kA.hembras,kA.machosNorm,kA.machosCarne],backgroundColor:['#fce4ec','#e3f2fd','#efebe9'],borderColor:['#880e4f','#1565c0','#5d4037'],borderWidth:2}],{plugins:{legend:{display:true}}});
+  mkChart('ch-dp-sexo','doughnut',['Hembras','Hembras de carne','Machos normales','Machos de carne'],[{data:[kA.hembras-kA.hembrasCarne,kA.hembrasCarne,kA.machosNorm,kA.machosCarne],backgroundColor:['#fce4ec','#f3e5f5','#e3f2fd','#efebe9'],borderColor:['#880e4f','#6a1b9a','#1565c0','#5d4037'],borderWidth:2}],{plugins:{legend:{display:true}}});
   mkChart('ch-dp-dif','doughnut',['Normal','Difícil'],[{data:[kA.total-kA.dificiles,kA.dificiles],backgroundColor:['#f1f8e9','#ffebee'],borderColor:['#33691e','#b71c1c'],borderWidth:2}],{plugins:{legend:{display:true}}});
   mkChart('ch-dp-dn','doughnut',['Día','Noche'],[{data:[kA.total-kA.noche,kA.noche],backgroundColor:['#fff8e1','#e3f2fd'],borderColor:['#f57f17','#1565c0'],borderWidth:2}],{plugins:{legend:{display:true}}});
 }
@@ -2147,7 +2149,7 @@ function renderPartos(data){
       <td>${r.madre_vaca?'<span class="badge badge-dn">Vaca</span>':r.madre_vaquilla?'<span class="badge badge-nn">Vaquilla</span>':'—'}</td>
       <td class="mono">${r.madre_vaca||r.madre_vaquilla||'—'}</td>
       <td class="mono">${r.hembra||'—'}</td>
-      <td>${r.sexo==='M'?(esMachoCarne(r)?'<span class="badge badge-m" title="Macho de carne">M carne</span>':'<span class="badge badge-m">M</span>'):'<span class="badge badge-h">H</span>'}</td>
+      <td>${esHembraCarne(r)?'<span class="badge badge-h" title="Hembra de carne">H carne</span>':r.sexo==='M'?(esMachoCarne(r)?'<span class="badge badge-m" title="Macho de carne">M carne</span>':'<span class="badge badge-m">M</span>'):'<span class="badge badge-h">H</span>'}</td>
       <td>${r.raza?'<span class="badge" style="background:#e8f5e9;color:#1b5e20">'+r.raza+'</span>':'—'}</td>
       <td>${r.dia_noche?`<span class="badge ${r.dia_noche==='Dia'?'badge-dn':'badge-nn'}">${r.dia_noche}</span>`:'—'}</td>
       <td>${r.dificultad?`<span class="badge ${r.dificultad.toLowerCase()!=='normal'?'badge-dif':'badge-nor'}">${r.dificultad}</span>`:'—'}</td>
@@ -2264,7 +2266,7 @@ async function saveParto(){
   try{
     if(editingId) await sbFetch(`partos_crianza?id=eq.${editingId}`,'PATCH',payload);
     else await sbFetch('partos_crianza','POST',payload);
-    if(esMachoCarne(payload)) await sincronizarMachosCarne([payload]);
+    if(areteCarneDe(payload)) await sincronizarMachosCarne([payload]);
     closeModal(); await loadPartos();
   }catch(e){alert('Error al guardar.');}
   btn.innerHTML='Guardar';btn.disabled=false;
@@ -4289,6 +4291,8 @@ const NOMBRE_CAMPO={fecha_parto:'Fecha',madre_vaca:'Madre vaca',madre_vaquilla:'
   c1_calostrero:'1ª toma calostrero',c1_sonda:'1ª toma sonda',c2_hora:'2ª toma hora',c2_lts:'2ª toma L',c2_calidad:'2ª toma cal.',c2_calostrero:'2ª toma calostrero',c2_sonda:'2ª toma sonda',
   o1_refrac:'Refrac.',o1_lts:'1ª ordeña L',o1_calidad:'1ª ordeña cal.',o2_lts:'2ª ordeña L',o2_calidad:'2ª ordeña cal.',c1_bolsa:'1ª toma bolsa',c2_bolsa:'2ª toma bolsa'};
 function esMachoCarne(r){ const h=String(r.hembra||'').trim(); return r.sexo==='M'&&/^\d+$/.test(h)&&parseInt(h)>=20000; }
+function esHembraCarne(r){ return r.sexo==='H'&&/^CARNE\s+2\d{4}$/i.test(String(r.hembra||'').trim()); }
+function areteCarneDe(r){ if(esMachoCarne(r)) return String(r.hembra).trim(); if(esHembraCarne(r)) return String(r.hembra).trim().split(/\s+/)[1]; return null; }
 function claveParto(r){
   let h=String(r.hembra||'').trim();
   if(r.sexo==='M'&&/^\d+$/.test(h)) h='';   // macho de carne: se empata por madre+fecha (los meses viejos no traen arete)
@@ -4309,7 +4313,7 @@ function valIgual(a,b){
 // Machos de carne (arete 20000+) que vienen en partos → se dan de alta en Desarrollo Machos (machos_crianza).
 // Solo agrega los que falten y rellena fecha/peso al nacer si están vacíos; nunca toca ventas ni muertes.
 async function sincronizarMachosCarne(regs){
-  const carne={}; (regs||[]).filter(esMachoCarne).forEach(r=>{carne[String(r.hembra).trim()]=r;});
+  const carne={}; (regs||[]).forEach(r=>{const a=areteCarneDe(r); if(a) carne[a]=r;});
   const aretes=Object.keys(carne); if(!aretes.length) return {txt:''};
   let prev=[];
   try{ prev=await sbFetchAll('machos_crianza?select=arete,fecha_nac,peso_nac&order=arete.asc'); }catch(e){}
@@ -4817,6 +4821,7 @@ function mapPartoRowFromExcel(row, isTwinSecond=false){
   if(es_mta)       { sexo='H'; hembra='MTA'; }
   else if(es_mto)  { sexo='M'; hembra='MTO'; }
   else if(es_aborto){ sexo='A'; hembra='ABORTO'; }
+  else if(areteCarne && /carne|hembra/i.test(hembra_raw)){ sexo='H'; hembra='CARNE '+areteCarne; }   // hembra de raza de carne → va a engorda con su arete 20000+
   else if(areteCarne){ sexo='M'; hembra=areteCarne; }
   else if(es_macho){ sexo='M'; hembra=null; }
   else             { sexo='H'; hembra=hembra_raw||null; }
