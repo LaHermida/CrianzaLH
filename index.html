@@ -4421,8 +4421,18 @@ async function aplicarActualizacionPartos(){
     }));
   }
   if(st.nuevos.length){
-    const res=await fetch(`${SUPABASE_URL}/rest/v1/partos_crianza`,{method:'POST',headers:H,body:JSON.stringify(st.nuevos.map(r=>{const o={};CAMPOS_PARTO.forEach(k=>{if(k in r)o[k]=r[k];});['c1_bolsa','c2_bolsa'].forEach(k=>{if(!o[k])delete o[k];});return o;}))});
-    if(res.ok) okN=st.nuevos.length; else err.push('Nuevos: '+(await res.text()).slice(0,150));
+    // Supabase exige que todos los renglones de un insert traigan las mismas columnas
+    const conBolsa=st.nuevos.some(r=>r.c1_bolsa||r.c2_bolsa);
+    const keys=CAMPOS_PARTO.filter(k=>(conBolsa||!['c1_bolsa','c2_bolsa'].includes(k))&&st.nuevos.some(r=>k in r));
+    const filas=st.nuevos.map(r=>{const o={};keys.forEach(k=>{o[k]=(k in r&&r[k]!==undefined)?r[k]:(k==='c1_bolsa'||k==='c2_bolsa'?false:null);});return o;});
+    const res=await fetch(`${SUPABASE_URL}/rest/v1/partos_crianza`,{method:'POST',headers:H,body:JSON.stringify(filas)});
+    if(res.ok) okN=st.nuevos.length;
+    else{ // si falla el bloque, se intenta uno por uno para no perder los buenos
+      const t=(await res.text()).slice(0,150);
+      for(const f of filas){ const r1=await fetch(`${SUPABASE_URL}/rest/v1/partos_crianza`,{method:'POST',headers:H,body:JSON.stringify(f)});
+        if(r1.ok) okN++; else err.push(`Nuevo ${f.hembra||f.madre_vaca||f.madre_vaquilla}: `+(await r1.text()).slice(0,100)); }
+      if(!okN) err.unshift('Nuevos: '+t);
+    }
   }
   for(const id of borrar){
     const res=await fetch(`${SUPABASE_URL}/rest/v1/partos_crianza?id=eq.${id}`,{method:'DELETE',headers:H});
