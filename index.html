@@ -5303,7 +5303,8 @@ async function loadClinVacunas(){
   window._clinCalendario = calendario||[];
   window._clinVacAplicadas = aplicadas;
   // Una sola fila por arete (si hay duplicados se queda el registro más reciente)
-  const porArete={}; (partosH||[]).forEach(p=>{ if(p.hembra) porArete[String(p.hembra).trim()]=p; });
+  const porArete={}; (partosH||[]).forEach(p=>{ if(!p.hembra) return; const k=String(p.hembra).trim(); const x=porArete[k];
+    if(!x||String(p.fecha_parto||'')>String(x.fecha_parto||'')) porArete[k]=p; });   // si el arete está repetido, cuenta el nacimiento más reciente
   window._clinPartosH = Object.values(porArete).sort((a,b)=>String(a.fecha_parto).localeCompare(String(b.fecha_parto)));
   // Build set of hembras that are already mothers
   const madres = new Set();
