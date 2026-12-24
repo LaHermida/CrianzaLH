@@ -4248,7 +4248,7 @@ function checkPass(){
 function submitPass(){
   const val=document.getElementById('passInput').value;
   document.getElementById('passModal').classList.remove('open');
-  if(window._passResolve){ window._passResolve(val==='017451'||val==='817'); window._passResolve=null; }
+  if(window._passResolve){ window._passResolve(['017451','817','0204'].includes(val.trim())); window._passResolve=null; }
 }
 function cancelPass(){
   document.getElementById('passModal').classList.remove('open');
