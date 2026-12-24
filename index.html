@@ -2288,6 +2288,19 @@ async function deleteParto(id){
 
 // ==================== PESAJES ====================
 // Baja TODOS los registros en bloques de 1000 (no depende del tope de filas de Supabase)
+// Igual que sbFetchAll pero para el proyecto de Clínica (Supabase corta en 1000 renglones por consulta)
+async function sbClinAll(path){
+  let all=[], from=0; const CH=1000;
+  while(true){
+    const res=await fetch(`${SUPABASE_CLIN_URL}/rest/v1/${path}`,{headers:{'apikey':SUPABASE_CLIN_KEY,'Authorization':`Bearer ${SUPABASE_CLIN_KEY}`,'Range':`${from}-${from+CH-1}`}});
+    if(!res.ok){console.error(path,await res.text());break;}
+    const chunk=await res.json();
+    all=all.concat(chunk);
+    if(chunk.length<CH) break;
+    from+=chunk.length;
+  }
+  return all;
+}
 async function sbFetchAll(path){
   let all=[], from=0; const CH=1000;
   while(true){
@@ -3333,7 +3346,7 @@ function renderMachos(){
 }
 
 async function loadMachos(){
-  try{ const r=await sbFetch('machos_crianza?select=*&order=arete.asc&limit=5000'); window._machos=Array.isArray(r)?r:[]; }
+  try{ const r=await sbFetchAll('machos_crianza?select=*&order=arete.asc'); window._machos=Array.isArray(r)?r:[]; }
   catch(e){ window._machos=[]; }
   return window._machos;
 }
@@ -4492,7 +4505,7 @@ async function importSalidas(event){
   if(!rows.length){alert('Archivo vacío.');return;}
 
   // Traer hembras que ya tienen salida registrada
-  const existentes = await sbFetch('salidas_crianza?select=hembra&limit=10000');
+  const existentes = await sbFetchAll('salidas_crianza?select=hembra,fecha_salida&order=hembra.asc,fecha_salida.asc');
   const yaExisten = new Set((existentes||[]).map(s=>String(s.hembra).trim()));
 
   // Este Excel tiene doble header (fila 1=títulos, fila 2=subtítulos)
@@ -5252,7 +5265,7 @@ async function importVacunas(event){
 async function loadClinActivas(){
   // También carga los días/medicamentos de protocolos (antes solo se cargaban al entrar a Admin Clínico)
   const [eventos, protocolos, partos, dias, machos] = await Promise.all([
-    sbClin('clin_eventos?order=fecha_inicio.desc&limit=5000'),
+    sbClinAll('clin_eventos?order=id.desc'),
     sbClin('clin_protocolos?order=nombre.asc'),
     sbFetchAll('partos_crianza?select=hembra,sexo,raza,fecha_parto,corral&order=fecha_parto.asc,id.asc'),
     sbClin('clin_protocolo_dias?order=protocolo_id.asc,protocolo_num.asc'),
@@ -5269,9 +5282,9 @@ async function loadClinActivas(){
 async function loadClinVacunas(){
   const [calendario, partosH, todosPartos, salidas] = await Promise.all([
     sbClin('clin_vacunas_calendario?order=dias_min.asc'),
-    sbFetch('partos_crianza?sexo=eq.H&order=fecha_parto.asc&limit=10000&select=hembra,sexo,raza,fecha_parto,corral'),
-    sbFetch('partos_crianza?select=madre_vaca,madre_vaquilla&limit=10000'),
-    sbFetch('salidas_crianza?select=hembra&limit=10000')
+    sbFetchAll('partos_crianza?sexo=eq.H&order=id.asc&select=id,hembra,sexo,raza,fecha_parto,corral'),
+    sbFetchAll('partos_crianza?select=madre_vaca,madre_vaquilla&order=id.asc'),
+    sbFetchAll('salidas_crianza?select=hembra,fecha_salida&order=hembra.asc,fecha_salida.asc')
   ]);
   // Paginate aplicadas (Supabase default max 1000 rows)
   let aplicadas=[], offset=0;
@@ -5284,7 +5297,9 @@ async function loadClinVacunas(){
   }
   window._clinCalendario = calendario||[];
   window._clinVacAplicadas = aplicadas;
-  window._clinPartosH = partosH||[];
+  // Una sola fila por arete (si hay duplicados se queda el registro más reciente)
+  const porArete={}; (partosH||[]).forEach(p=>{ if(p.hembra) porArete[String(p.hembra).trim()]=p; });
+  window._clinPartosH = Object.values(porArete).sort((a,b)=>String(a.fecha_parto).localeCompare(String(b.fecha_parto)));
   // Build set of hembras that are already mothers
   const madres = new Set();
   (todosPartos||[]).forEach(p=>{
@@ -6750,7 +6765,7 @@ function renderMorbLotes(){
 
 async function loadDashMorbilidad(){
   const [eventos, protocolos, partos] = await Promise.all([
-    sbClin('clin_eventos?order=fecha_inicio.desc&limit=10000'),
+    sbClinAll('clin_eventos?order=id.desc'),
     sbClin('clin_protocolos?order=nombre.asc'),
     sbFetchAll('partos_crianza?sexo=eq.H&order=fecha_parto.asc,id.asc&select=hembra,fecha_parto,raza,madre_vaca,madre_vaquilla')
   ]);
@@ -6881,7 +6896,7 @@ async function loadDashMorbilidad(){
 async function loadRefractometria(){
   const [partos, salidas] = await Promise.all([
     sbFetch('partos_crianza?sexo=eq.H&o1_refrac=is.null&order=fecha_parto.desc&limit=2000&select=id,hembra,sexo,fecha_parto,raza,partero'),
-    sbFetch('salidas_crianza?select=hembra&limit=10000')
+    sbFetchAll('salidas_crianza?select=hembra,fecha_salida&order=hembra.asc,fecha_salida.asc')
   ]);
   const container = document.getElementById('refrac-container');
   const count = document.getElementById('refrac-count');
