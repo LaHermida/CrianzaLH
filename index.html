@@ -4408,11 +4408,15 @@ async function actualizarPartosMes(event){
   const fechas=(cola.filter(r=>!esComprada(r)).length?cola.filter(r=>!esComprada(r)):cola).map(r=>r.fecha_parto).sort();
   const desde=fechas[0], hasta=fechas[fechas.length-1];
   const app=await sbFetchAll(`partos_crianza?fecha_parto=gte.${desde}&fecha_parto=lte.${hasta}&order=fecha_parto.asc,id.asc`);
-  const arCompr=cola.filter(r=>esComprada(r)&&/^\d+$/.test(String(r.hembra||''))).map(r=>r.hembra);
-  if(arCompr.length){ const ya=new Set((app||[]).map(r=>r.id));
-    const ex=await sbFetchAll(`partos_crianza?hembra=in.(${arCompr.join(',')})&order=id.asc`);
-    (ex||[]).forEach(r=>{ if(!ya.has(r.id)){ r.__fuera=true; app.push(r);} }); }
+  // Cada arete de hembra del archivo se busca en TODA la app (cualquier fecha): así se corrige una fecha mal capturada
+  // y se detectan duplicados del mismo arete con otra fecha.
+  const arTodos=[...new Set(cola.filter(r=>r.sexo==='H'&&/^\d+$/.test(String(r.hembra||''))).map(r=>String(r.hembra).trim()))];
+  if(arTodos.length){ const ya=new Set((app||[]).map(r=>r.id));
+    for(let i=0;i<arTodos.length;i+=80){
+      const ex=await sbFetchAll(`partos_crianza?hembra=in.(${arTodos.slice(i,i+80).join(',')})&order=id.asc`);
+      (ex||[]).forEach(r=>{ if(!ya.has(r.id)){ r.__fuera=true; app.push(r); ya.add(r.id);} }); } }
   const porClave={}; (app||[]).forEach(r=>{(porClave[claveParto(r)]=porClave[claveParto(r)]||[]).push(r);});
+  Object.values(porClave).forEach(l=>l.sort((a,b)=>(a.__fuera?1:0)-(b.__fuera?1:0)));   // primero el que está en las fechas del archivo
   const usados=new Set(), cambios=[], nuevos=[];
   cola.forEach(f=>{
     const cands=(porClave[claveParto(f)]||[]).filter(r=>!usados.has(r.id));
@@ -4430,7 +4434,8 @@ async function actualizarPartosMes(event){
     });
     if(Object.keys(dif).length) cambios.push({id:a.id,r:a,f,dif});
   });
-  const sobran=(app||[]).filter(r=>!usados.has(r.id)&&!esComprada(r)&&!r.__fuera);
+  const dupFuera=r=>r.__fuera&&(porClave[claveParto(r)]||[]).some(x=>usados.has(x.id));   // mismo arete con otra fecha
+  const sobran=(app||[]).filter(r=>!usados.has(r.id)&&((!esComprada(r)&&!r.__fuera)||dupFuera(r)));
   const dups=sobran.filter(r=>(porClave[claveParto(r)]||[]).some(x=>usados.has(x.id)));
   window._actPartos={cambios,nuevos,sobran,dups,cola};
   const ident=r=>/^\d+$/.test(String(r.hembra||''))?r.hembra:`${r.sexo==='M'?'Macho':r.hembra||'—'} · madre ${r.madre_vaca||r.madre_vaquilla||'?'}`;
@@ -4440,7 +4445,7 @@ async function actualizarPartosMes(event){
   panel.innerHTML=`<div style="border:2px solid #1565c0;border-radius:10px;padding:1rem;margin-bottom:1rem">
     <div style="display:flex;justify-content:space-between;align-items:center"><b>🔄 Actualizar partos del ${fmtFecha(desde)} al ${fmtFecha(hasta)}</b><button class="btn btn-secondary btn-sm" onclick="document.getElementById('act-partos-panel').innerHTML=''">✕</button></div>
     <div style="font-size:.9rem;margin:.5rem 0">
-      <div>📄 En el archivo: <b>${cola.length}</b> · en la app (esas fechas): <b>${(app||[]).length}</b></div>
+      <div>📄 En el archivo: <b>${cola.length}</b> · en la app (esas fechas): <b>${(app||[]).filter(r=>!r.__fuera).length}</b></div>
       <div>✏️ <b>${cambios.length}</b> partos con datos distintos (${nCampos} campos a corregir)</div>
       <div>➕ <b>${nuevos.length}</b> partos que faltan en la app</div>
       <div>🗑️ <b>${sobran.length}</b> en la app que no vienen en el archivo → <b>se borran</b>${dups.length?` (<b style="color:#c62828">${dups.length} duplicados</b>)`:''}</div>
