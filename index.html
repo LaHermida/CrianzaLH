@@ -5361,10 +5361,12 @@ function renderClinActivas(){
   } else {
     // Agrupar por corral: 21 = Jaulas, 20 = Máquina, luego los demás, al final sin corral
     const corrDe = e=>{const p=partoMap[e.hembra]; return p&&p.corral!=null?String(p.corral):'';};
-    const ordC = c=>c==='21'?-2:c==='20'?-1:c===''?99999:parseInt(c);
-    const nomC = c=>c==='21'?'🐄 Jaulas (corral 21)':c==='20'?'🤖 Máquina (corral 20)':c===''?'Sin corral':'🏠 Corral '+c;
-    const grupos = {}; activas.forEach(e=>{(grupos[corrDe(e)]=grupos[corrDe(e)]||[]).push(e);});
+    const ordC = a=>a==='21'?0:a==='20'?1:2;
+    const nomC = a=>a==='21'?'🐄 Jaulas (corral 21)':a==='20'?'🤖 Máquina (corral 20)':'🌱 Desarrollo (demás corrales)';
+    const grupos = {}; activas.forEach(e=>{const a=areaClin(corrDe(e)); (grupos[a]=grupos[a]||[]).push(e);});
+    Object.values(grupos).forEach(l=>l.sort((x,y)=>(parseInt(corrDe(x))||9999)-(parseInt(corrDe(y))||9999)));
     llenarAreasImpresion(Object.keys(grupos));
+    window._clinCorrDe=corrDe;
     const filaEv = e=>{
       const parto = partoMap[e.hembra];
       const proto = protoMap[e.protocolo_id];
@@ -5389,7 +5391,7 @@ function renderClinActivas(){
       const bgRow = protocoloTerminado ? 'background:#fff8e1' : '';
       return `<tr style="${bgRow}">
         <td style="padding:.3rem .4rem"><input type="checkbox" class="clin-activa-check" data-id="${e.id}"/></td>
-        <td class="mono" style="font-weight:600">${e.hembra}</td>
+        <td class="mono" style="font-weight:600">${e.hembra}${areaClin(corrDe(e))==='D'?`<div style="font-weight:400;font-size:.72rem;color:var(--text-muted)">${corrDe(e)?'corral '+corrDe(e):'sin corral'}</div>`:''}</td>
         <td class="mono">${parto?.raza||'—'}</td>
         <td class="mono">${edad}d</td>
         <td>${proto?.nombre||'—'}</td>
@@ -5409,7 +5411,7 @@ function renderClinActivas(){
     activasBody.innerHTML = Object.keys(grupos).sort((a,b)=>ordC(a)-ordC(b)).map(c=>{
       const evs=grupos[c];
       const enf={}; evs.forEach(e=>{const n=(protoMap[e.protocolo_id]||{}).nombre||'—'; enf[n]=(enf[n]||0)+1;});
-      return `<tr><td colspan="11" style="background:${c===''?'#999':'var(--accent)'};color:#fff;font-weight:700;padding:.45rem .7rem">${nomC(c)} · ${evs.length} en tratamiento <span style="font-weight:400;font-size:.8rem;opacity:.9">(${Object.entries(enf).map(([k,v])=>k+' '+v).join(', ')})</span></td></tr>`+evs.map(filaEv).join('');
+      return `<tr><td colspan="11" style="background:var(--accent);color:#fff;font-weight:700;padding:.45rem .7rem">${nomC(c)} · ${evs.length} en tratamiento <span style="font-weight:400;font-size:.8rem;opacity:.9">(${Object.entries(enf).map(([k,v])=>k+' '+v).join(', ')})</span></td></tr>`+evs.map(filaEv).join('');
     }).join('');
   }
 
@@ -5439,18 +5441,14 @@ function renderClinActivas(){
 }
 
 // ---- HOJA DIARIA IMPRIMIBLE POR ÁREA (corral) ----
-function nomAreaClin(c){ return c==='21'?'Jaulas (corral 21)':c==='20'?'Máquina (corral 20)':c===''?'Sin corral':c==='*'?'Todas las áreas':'Corral '+c; }
+// Áreas de crianza: 21 = Jaulas, 20 = Máquina, todo lo demás (y sin corral) = Desarrollo
+function areaClin(corral){ const c=String(corral??''); return c==='21'?'21':c==='20'?'20':'D'; }
+function nomAreaClin(a){ return a==='21'?'Jaulas (corral 21)':a==='20'?'Máquina (corral 20)':a==='D'?'Desarrollo':a==='*'?'Las 3 áreas':a; }
 function llenarAreasImpresion(conTrat){
   const sel=document.getElementById('clin-print-area'); if(!sel) return;
   const cur=sel.value;
-  const corrs=new Set(['21','20']);
-  (window._clinPartos||[]).forEach(p=>{ if(p.corral!=null) corrs.add(String(p.corral)); });
-  (window._clinMachos||[]).forEach(m=>{ if(m.corral!=null) corrs.add(String(m.corral)); });
-  (conTrat||[]).forEach(c=>corrs.add(c));
-  const ord=c=>c==='21'?-2:c==='20'?-1:c===''?99999:parseInt(c);
-  const lista=[...corrs].sort((a,b)=>ord(a)-ord(b));
-  const n={}; (conTrat||[]).forEach(c=>n[c]=1);
-  sel.innerHTML=lista.map(c=>`<option value="${c}">${nomAreaClin(c)}${n[c]?' ●':''}</option>`).join('')+'<option value="*">Todas las áreas</option>';
+  const n={}; (conTrat||[]).forEach(a=>n[a]=1);
+  sel.innerHTML=['21','20','D'].map(a=>`<option value="${a}">${nomAreaClin(a)}${n[a]?' ●':''}</option>`).join('')+'<option value="*">Las 3 áreas (3 hojas)</option>';
   if([...sel.options].some(o=>o.value===cur)) sel.value=cur;
 }
 function imprimirHojaClinica(){
@@ -5467,9 +5465,11 @@ function imprimirHojaClinica(){
   const protoMap={}; (window._clinProtocolos||[]).forEach(p=>protoMap[p.id]=p);
   const dias=window._clinProtocoloDias||[];
   const corrDe=e=>{const p=partoMap[e.hembra]; return p&&p.corral!=null?String(p.corral):'';};
-  const activas=(window._clinEventos||[]).filter(e=>!e.fecha_alta&&(area==='*'||corrDe(e)===area))
-    .sort((a,b)=>(area==='*'?corrDe(a).localeCompare(corrDe(b)):0)||(protoMap[a.protocolo_id]?.nombre||'').localeCompare(protoMap[b.protocolo_id]?.nombre||'')||parseInt(a.hembra)-parseInt(b.hembra));
-  const hoja=(off,ultima)=>{
+  const areas=area==='*'?['21','20','D']:[area];
+  const hoja=(off,ultima,area)=>{
+  const des=area==='D';
+  const activas=(window._clinEventos||[]).filter(e=>!e.fecha_alta&&areaClin(corrDe(e))===area)
+    .sort((a,b)=>(des?(parseInt(corrDe(a))||9999)-(parseInt(corrDe(b))||9999):0)||(protoMap[a.protocolo_id]?.nombre||'').localeCompare(protoMap[b.protocolo_id]?.nombre||'')||parseInt(a.hembra)-parseInt(b.hembra));
   const hoyF=new Date(ahora.getFullYear(),ahora.getMonth(),ahora.getDate()+off); const hoy=new Date(hoyF.getTime()+12*3600000);
   const filas=activas.map(e=>{
     const p=partoMap[e.hembra], proto=protoMap[e.protocolo_id]||{}, num=e.protocolo_num||1;
@@ -5480,7 +5480,7 @@ function imprimirHojaClinica(){
     const etapa=(ds.find(d=>d.nombre_etapa)||{}).nombre_etapa||'';
     const meds=ds.map(d=>`<div>• <b>${esc(d.medicamento)}</b> ${esc(d.dosis||'')}${d.via?' <i>'+esc(d.via)+'</i>':''}</div>`).join('')||'—';
     const term=dia>N;
-    return `<tr${term?' class="term"':''}>${area==='*'?`<td>${esc(nomAreaClin(corrDe(e)))}</td>`:''}<td class="ar">${esc(e.hembra)}${p&&p.raza==='Macho'?' ♂':''}</td><td>${edad}</td>
+    return `<tr${term?' class="term"':''}>${des?`<td class="c">${esc(corrDe(e)||'—')}</td>`:''}<td class="ar">${esc(e.hembra)}${p&&p.raza==='Macho'?' ♂':''}</td><td>${edad}</td>
       <td>${esc(proto.nombre||'—')}</td><td class="c">P${num}${etapa?'<div class="sm">'+esc(etapa)+'</div>':''}</td>
       <td class="c">${term?'<b>Completado</b><div class="sm">¿alta o subir?</div>':dia<1?'Empieza<br>después':dia+' / '+N}</td><td>${meds}</td>
       <td class="chk"></td><td class="obs">${esc(e.comentario||'')}</td></tr>`;
@@ -5492,8 +5492,8 @@ function imprimirHojaClinica(){
   return `<div class="hoja"${ultima?'':' style="page-break-after:always"'}>
   <h1>🏥 Tratamientos del día · ${esc(nomAreaClin(area))}</h1>
   <div class="sub"><span><b>${etq}</b> · ${fecha}${off?' · <i>impresa por adelantado</i>':''}</span><span>${activas.length} en tratamiento · Dosis para becerras de menos de 30 días</span></div>
-  <table><thead><tr>${area==='*'?'<th>Área</th>':''}<th>Arete</th><th>Edad</th><th>Enfermedad</th><th>Prot.</th><th>Día</th><th>Aplicar (medicamento · dosis · vía)</th><th>✓ Aplicado</th><th>Notas</th></tr></thead>
-  <tbody>${filas||`<tr><td colspan="${area==='*'?9:8}" style="text-align:center;padding:8px">Sin animales en tratamiento en esta área.</td></tr>`}</tbody></table>
+  <table><thead><tr>${des?'<th>Corral</th>':''}<th>Arete</th><th>Edad</th><th>Enfermedad</th><th>Prot.</th><th>Día</th><th>Aplicar (medicamento · dosis · vía)</th><th>✓ Aplicado</th><th>Notas</th></tr></thead>
+  <tbody>${filas||`<tr><td colspan="${des?9:8}" style="text-align:center;padding:8px">Sin animales en tratamiento en esta área.</td></tr>`}</tbody></table>
   <h2>➕ Nuevas (casos del día)</h2>
   <table class="nuevas"><thead><tr><th style="width:55px">Arete</th><th style="width:80px">Enfermedad</th><th style="width:35px">Prot.</th><th>Qué se le aplicó (medicamento · dosis · vía)</th><th style="width:55px">Temp.</th><th style="width:90px">Quién / notas</th></tr></thead><tbody>${vacias}</tbody></table>
   <div class="firma">Responsable: ______________________________ &nbsp;&nbsp; Revisó: ______________________________</div></div>`;
@@ -5510,7 +5510,7 @@ function imprimirHojaClinica(){
     @media print{.noprint{display:none} tr.term td{-webkit-print-color-adjust:exact;print-color-adjust:exact} th{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
   </style></head><body>
   <div class="noprint" style="padding:6px;background:#2d6a4f;color:#fff;margin-bottom:6px">Vista previa · <button onclick="window.print()">🖨️ Imprimir</button></div>
-  ${offs.map((o,i)=>hoja(o,i===offs.length-1)).join('')}
+  ${offs.flatMap((o,i)=>areas.map((a,j)=>hoja(o,i===offs.length-1&&j===areas.length-1,a))).join('')}
   <script>setTimeout(()=>window.print(),400)<\/script></body></html>`;
   const w=window.open('','_blank');
   if(!w){alert('El navegador bloqueó la ventana. Permite ventanas emergentes para CrianzaLH e intenta otra vez.');return;}
