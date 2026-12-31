@@ -842,6 +842,7 @@
           <button class="btn btn-primary btn-sm" onclick="altaMasiva()">✅ Alta Seleccionadas</button>
         </span>
       </div>
+      <div id="clin-fuera-banner"></div>
       <div class="table-wrap" style="margin-bottom:1.5rem">
         <table class="m-clin">
           <thead><tr>
@@ -5270,14 +5271,20 @@ async function importVacunas(event){
 // ---- DATA LOAD ----
 async function loadClinActivas(){
   // También carga los días/medicamentos de protocolos (antes solo se cargaban al entrar a Admin Clínico)
-  const [eventos, protocolos, partos, dias, machos] = await Promise.all([
+  const [eventos, protocolos, partos, dias, machos, salidas] = await Promise.all([
     sbClinAll('clin_eventos?order=id.desc'),
     sbClin('clin_protocolos?order=nombre.asc'),
     sbFetchAll('partos_crianza?select=hembra,sexo,raza,fecha_parto,corral&order=fecha_parto.asc,id.asc'),
     sbClin('clin_protocolo_dias?order=protocolo_id.asc,protocolo_num.asc'),
-    sbFetchAll('machos_crianza?select=arete,fecha_nac,corral&order=arete.asc')
+    sbFetchAll('machos_crianza?select=arete,fecha_nac,corral,fecha_venta,destino&order=arete.asc'),
+    sbFetchAll('salidas_crianza?select=hembra,fecha_salida,motivo&order=hembra.asc')
   ]);
   window._clinMachos = Array.isArray(machos)?machos:[];
+  // Animales que ya salieron (muerte, descarte, venta, engorda): sus tratamientos abiertos no deben salir como activos
+  const fuera={};
+  (salidas||[]).forEach(x=>{ if(x.hembra) fuera[String(x.hembra).trim()]={fecha:x.fecha_salida,motivo:x.motivo||'Salida'}; });
+  window._clinMachos.forEach(m=>{ if(m.arete&&m.fecha_venta) fuera[String(m.arete).trim()]={fecha:m.fecha_venta,motivo:esMuerteMacho(m)?'Muerte':'Venta macho'}; });
+  window._clinFuera=fuera;
   window._clinEventos = eventos||[];
   window._clinProtocolos = protocolos||[];
   window._clinPartos = partos||[];
@@ -5350,8 +5357,15 @@ function renderClinActivas(){
   (window._clinProtocolos||[]).forEach(p=>{ protoMap[p.id]=p; });
   const DIAS_PROTOCOLO_DEFAULT = 3;
 
-  const activas = (window._clinEventos||[]).filter(e=>!e.fecha_alta)
+  const FU=window._clinFuera||{};
+  const abiertasFuera=(window._clinEventos||[]).filter(e=>!e.fecha_alta&&FU[String(e.hembra).trim()]);
+  const activas = (window._clinEventos||[]).filter(e=>!e.fecha_alta&&!FU[String(e.hembra).trim()])
     .sort((a,b)=>a.fecha_inicio.localeCompare(b.fecha_inicio)||parseInt(a.hembra)-parseInt(b.hembra));
+  const ban=document.getElementById('clin-fuera-banner');
+  if(ban) ban.innerHTML=abiertasFuera.length?`<div style="border:1px solid #ef9a9a;background:#fff5f5;border-radius:8px;padding:.55rem .8rem;margin-bottom:.6rem;font-size:.85rem">
+    ⚠️ <b>${abiertasFuera.length}</b> tratamiento(s) abiertos de animales que <b>ya salieron</b> (ya no aparecen en la tabla ni en la hoja):
+    ${abiertasFuera.slice().sort((a,b)=>parseInt(a.hembra)-parseInt(b.hembra)).map(e=>{const f=FU[String(e.hembra).trim()];return `<span class="mono" style="white-space:nowrap">${e.hembra} (${escHtmlM(String(f.motivo))} ${fmtFecha(f.fecha)})</span>`;}).join(', ')}
+    <button class="btn btn-secondary btn-sm" style="margin-left:.4rem" onclick="cerrarTratamientosFuera()">Cerrar esos tratamientos</button></div>`:'';
   const altas = (window._clinEventos||[]).filter(e=>e.fecha_alta).slice(0,20);
 
   // Activas
@@ -5441,6 +5455,23 @@ function renderClinActivas(){
 }
 
 // ---- HOJA DIARIA IMPRIMIBLE POR ÁREA (corral) ----
+async function cerrarTratamientosFuera(){
+  const FU=window._clinFuera||{};
+  const evs=(window._clinEventos||[]).filter(e=>!e.fecha_alta&&FU[String(e.hembra).trim()]);
+  if(!evs.length) return;
+  if(!await checkPass()){alert('Contraseña incorrecta');return;}
+  if(!confirm(`Se cerrarán ${evs.length} tratamientos con la fecha de salida de cada animal (las muertes quedan marcadas como MUERTE para Morbilidad). ¿Continuar?`)) return;
+  let ok=0;
+  for(const e of evs){ const f=FU[String(e.hembra).trim()];
+    const alta=(f.fecha&&f.fecha>=e.fecha_inicio)?f.fecha:e.fecha_inicio;
+    const muerte=/muert/i.test(f.motivo||'');
+    const com=[muerte&&!esMuerteClin(e)?'MUERTE · '+f.motivo:'Cerrado por salida: '+f.motivo, e.comentario].filter(Boolean).join(' | ');
+    const r=await sbClin(`clin_eventos?id=eq.${e.id}`,'PATCH',{fecha_alta:alta,comentario:com});
+    if(r&&r.ok!==false) ok++; }
+  alert(`✅ ${ok} tratamientos cerrados.`);
+  await loadClinActivas();
+}
+
 // Áreas de crianza: 21 = Jaulas, 20 = Máquina, todo lo demás (y sin corral) = Desarrollo
 function areaClin(corral){ const c=String(corral??''); return c==='21'?'21':c==='20'?'20':'D'; }
 function nomAreaClin(a){ return a==='21'?'Jaulas (corral 21)':a==='20'?'Máquina (corral 20)':a==='D'?'Desarrollo':a==='*'?'Las 3 áreas':a; }
@@ -5468,7 +5499,8 @@ function imprimirHojaClinica(){
   const areas=area==='*'?['21','20','D']:[area];
   const hoja=(off,ultima,area)=>{
   const des=area==='D';
-  const activas=(window._clinEventos||[]).filter(e=>!e.fecha_alta&&areaClin(corrDe(e))===area)
+  const FU=window._clinFuera||{};
+  const activas=(window._clinEventos||[]).filter(e=>!e.fecha_alta&&!FU[String(e.hembra).trim()]&&areaClin(corrDe(e))===area)
     .sort((a,b)=>(des?(parseInt(corrDe(a))||9999)-(parseInt(corrDe(b))||9999):0)||(protoMap[a.protocolo_id]?.nombre||'').localeCompare(protoMap[b.protocolo_id]?.nombre||'')||parseInt(a.hembra)-parseInt(b.hembra));
   const hoyF=new Date(ahora.getFullYear(),ahora.getMonth(),ahora.getDate()+off); const hoy=new Date(hoyF.getTime()+12*3600000);
   const filas=activas.map(e=>{
